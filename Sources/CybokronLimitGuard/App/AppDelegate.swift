@@ -36,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private lazy var engineHost = EngineHost(settingsStore: settingsStore)
     private var subscriptions = Set<AnyCancellable>()
+    /// `applicationShouldTerminate` has answered "later" and still owes its reply.
+    private var isTerminating = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         #if DEBUG
@@ -98,6 +100,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let early = pendingURLs
         pendingURLs = []
         early.forEach(handle)
+    }
+
+    /// Quitting first takes back a message that waits in a ChatGPT chat's queue, for at most 3 s. Whoever
+    /// calls `NSApp.terminate` must not do it from the main queue (a `Task`, `DispatchQueue.main`), which
+    /// stands still during "later"; use `RunLoop.main.perform`.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard secondCopyHandoff == nil, !isTerminating, engineHost.hasQueuedMessages else { return .terminateNow }
+        isTerminating = true
+        Task { @MainActor in
+            await engineHost.prepareForTermination(timeout: .milliseconds(2500))
+            finishTermination()
+        }
+        // Runs whatever the main queue does, so quitting never hangs.
+        let deadline = Timer(timeInterval: 3, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finishTermination() }
+        }
+        RunLoop.main.add(deadline, forMode: .common)
+        RunLoop.main.add(deadline, forMode: .modalPanel)
+        return .terminateLater
+    }
+
+    private func finishTermination() {
+        guard isTerminating else { return }
+        isTerminating = false
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
