@@ -108,6 +108,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case .limitReached: return L10n.Notify.limitReached
         case .limitStillReached: return L10n.Notify.limitStillReached
         case .limitIsBack: return L10n.Notify.limitIsBack
+        // Its own text (`notify.desktopReady.*`) comes with the other desktop strings.
+        case .desktopReady: return L10n.Notify.limitIsBack
         case let .continueCountdown(_, seconds): return L10n.Notify.countdown(seconds)
         case .continueSent: return L10n.Notify.continueSent
         case let .continueSkipped(_, reason): return L10n.Notify.continueSkipped(reason)

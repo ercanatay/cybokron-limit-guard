@@ -19,7 +19,8 @@ public enum ResetPolicy {
     /// the weekly window moves after a reset and must never open a second spend.
     static let markerLifetime: TimeInterval = 7 * 86_400
 
-    /// `hasPendingConsume`: the reset ledger holds an entry without an outcome.
+    /// `hasPendingConsume`: the reset ledger holds an entry without an outcome. Only Terminal sessions
+    /// count as use: ChatGPT desktop activity never spends a credit (D40).
     public static func decideAuto(
         snapshot: AccountSnapshot, health: ProtocolHealth, settings: Settings, state: AppState,
         sessions: [SessionState], paused: Bool, now: Date, hasPendingConsume: Bool
@@ -48,7 +49,8 @@ public enum ResetPolicy {
         }
 
         let inUse = sessions.contains { session in
-            session.lastActivityAt >= now.addingTimeInterval(-inUseWindow)
+            guard session.host == .terminal else { return false }
+            return session.lastActivityAt >= now.addingTimeInterval(-inUseWindow)
                 || ContinuePolicy.isWaitingOnUsageLimit(
                     session: session, snapshot: snapshot, stopInfo: state.stops[session.threadId], now: now)
         }

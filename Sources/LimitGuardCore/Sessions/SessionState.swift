@@ -14,11 +14,13 @@ public enum StopKind: Equatable, Sendable {
 public enum SessionHost: String, Codable, Sendable {
     case terminal, desktop
 
+    static let desktopOriginator = "codex_work_desktop"
+
     /// The one place that maps Codex's `originator`; nil for hosts the app does not watch (`codex_exec`, …).
     public init?(originator: String?) {
         switch originator {
         case "codex-tui": self = .terminal
-        case "codex_work_desktop", "Codex Desktop": self = .desktop // the latter in older versions
+        case Self.desktopOriginator, "Codex Desktop": self = .desktop // the latter in older versions
         default: return nil
         }
     }

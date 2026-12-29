@@ -18,6 +18,8 @@ public struct SessionScan: Equatable, Sendable {
 /// Builds the state of every recent Codex Terminal and ChatGPT desktop thread from the thread index and rollout tails.
 public actor SessionScanner {
     static let maxAge: TimeInterval = 8 * 24 * 3_600
+    /// How far back `scanAll` looks for the threads it is asked to keep.
+    static let keptMaxAge: TimeInterval = 30 * 24 * 3_600
 
     private let index: ThreadIndex
     private let readTail: (URL) throws -> [RolloutEvent]
@@ -49,25 +51,33 @@ public actor SessionScanner {
 
     /// Terminal threads only (see `scanAll`). An unreadable index yields no sessions.
     public func scan(now: Date) async -> [SessionState] {
-        (try? scan(hosts: [.terminal], now: now))?.sessions ?? []
+        (try? scan(hosts: [.terminal], keeping: [], now: now))?.sessions ?? []
     }
 
     /// Terminal and desktop threads, not archived, not sub-agents, updated within 8 days. The host comes
     /// from the row's originator or else the rollout's `session_meta`. Throws when the index cannot be
     /// read, which is not the same as having no threads.
-    public func scanAll(now: Date) async throws -> SessionScan {
-        try scan(hosts: [.terminal, .desktop], now: now)
+    ///
+    /// The desktop chats in `kept` are looked for up to 30 days back: one that is in neither part of the
+    /// result is archived, deleted or was left alone for longer than that. They are known to be desktop
+    /// chats, so one without an originator or a readable rollout is still reported as one.
+    public func scanAll(now: Date, keeping kept: Set<String> = []) async throws -> SessionScan {
+        try scan(hosts: [.terminal, .desktop], keeping: kept, now: now)
     }
 
-    private func scan(hosts: Set<SessionHost>, now: Date) throws -> SessionScan {
-        let rows = try index.recentThreads(updatedSince: now.addingTimeInterval(-Self.maxAge))
+    private func scan(hosts: Set<SessionHost>, keeping kept: Set<String>, now: Date) throws -> SessionScan {
+        let cutoff = now.addingTimeInterval(-Self.maxAge)
+        let rows = try index.recentThreads(updatedSince: kept.isEmpty ? cutoff : now.addingTimeInterval(-Self.keptMaxAge))
+            .filter { $0.updatedAt >= cutoff || kept.contains($0.id) }
         var result = SessionScan(sessions: [])
         for row in rows where !row.archived && !row.isSubagent {
             let rowHost = SessionHost(originator: row.originator)
             if row.originator != nil, rowHost.map(hosts.contains) != true { continue }
 
             guard let digest = try? digest(of: row.rolloutPath) else {
-                if rowHost == .desktop {
+                if rowHost == .desktop || kept.contains(row.id) {
+                    var row = row
+                    row.originator = row.originator ?? SessionHost.desktopOriginator
                     var state = SessionState.build(thread: row, events: [])
                     state.rolloutStatus = RolloutReader.isCompressed(row.rolloutPath) ? .compressed : .unreadable
                     result.sessions.append(state)

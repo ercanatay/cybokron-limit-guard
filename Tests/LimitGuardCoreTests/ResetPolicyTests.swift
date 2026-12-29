@@ -173,4 +173,15 @@ struct ResetPolicyTests {
         ]
         #expect(ResetPolicy.expiringSoon(credits: credits, now: now).map(\.id) == ["soon"])
     }
+
+    /// D40: neither recent desktop activity nor a desktop chat on the limit counts as use.
+    @Test(arguments: ["codex_work_desktop", "Codex Desktop"])
+    func desktopSessionsAreNotUse(originator: String) {
+        var active = session(lastActivityAgo: 10)
+        active.originator = originator
+        var stopped = session(lastActivityAgo: 10, stop: .usageLimit(at: now.addingTimeInterval(-10), turnId: "x"))
+        stopped.originator = originator
+        #expect(decide(snapshot(), sessions: [active, stopped]) == .skip(.codexIdle))
+        #expect(decide(snapshot(), sessions: [active, stopped, session(lastActivityAgo: 10)]) == .spend(creditId: "c1"))
+    }
 }

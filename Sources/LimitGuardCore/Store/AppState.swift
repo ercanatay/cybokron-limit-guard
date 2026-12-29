@@ -117,6 +117,9 @@ public struct AppState: Codable, Equatable {
     public var guardedDesktopThreads: [GuardedDesktopThread] = []
     /// Thread ids the owner unticked; never guarded automatically.
     public var untickedDesktopThreads: Set<String> = []
+    /// Keyed by thread id: the turn id of a desktop stop whose "your limit is back" was already given.
+    /// Cleared when the stop is superseded.
+    public var desktopReadyNotified: [String: String] = [:]
     /// Pause (automatic continues and spends) survives a relaunch.
     public var paused = false
 
@@ -135,6 +138,7 @@ public struct AppState: Codable, Equatable {
         untickedTabs = try c.decodeIfPresent([TabRef].self, forKey: .untickedTabs) ?? []
         guardedDesktopThreads = try c.decodeIfPresent([GuardedDesktopThread].self, forKey: .guardedDesktopThreads) ?? []
         untickedDesktopThreads = try c.decodeIfPresent(Set<String>.self, forKey: .untickedDesktopThreads) ?? []
+        desktopReadyNotified = try c.decodeIfPresent([String: String].self, forKey: .desktopReadyNotified) ?? [:]
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
     }
 }

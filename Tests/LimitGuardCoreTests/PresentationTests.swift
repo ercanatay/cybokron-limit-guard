@@ -263,6 +263,17 @@ struct PresentationTests {
         #expect(status(tabs: 2, guarded: 0) == .watching(guarded: 0))
     }
 
+    /// Guarded desktop chats are watched too, with or without a Codex tab; unguarded ones say nothing.
+    @Test func statusCountsDesktopGuards() {
+        func status(tabs: Int, guarded: Int, desktop: Int) -> PopoverStatus {
+            PopoverStatus.make(engineRunning: true, codexFound: true, hasSnapshot: true, readFailure: nil, isPaused: false,
+                               tabCount: tabs, guardedCount: guarded, guardedDesktopCount: desktop)
+        }
+        #expect(status(tabs: 0, guarded: 0, desktop: 2) == .watching(guarded: 2))
+        #expect(status(tabs: 3, guarded: 1, desktop: 2) == .watching(guarded: 3))
+        #expect(status(tabs: 0, guarded: 0, desktop: 0) == .noCodexTab)
+    }
+
     // MARK: - Read failures
 
     @Test(arguments: [
