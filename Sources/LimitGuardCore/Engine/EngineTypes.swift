@@ -71,7 +71,7 @@ public enum EngineNote: Equatable, Sendable {
         }
     }
 
-    var threadId: String? {
+    public var threadId: String? {
         switch self {
         case let .continueCountdown(id, _), let .continueSent(id), let .continueSkipped(id, _),
              let .unconfirmed(id), let .loopStopped(id), let .runawayStopped(id), let .desktopReady(id):

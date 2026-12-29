@@ -38,6 +38,8 @@ final class EngineHost {
     func start() async {
         guard engine == nil else { return }
         syncLoginItem()
+        // Needs no Engine, so it works from the first notification on.
+        notifier.onOpenChat = { [weak self] in self?.openDesktopChat(threadId: $0) }
         notifier.start()
 
         let url = settingsStore.url
@@ -81,8 +83,7 @@ final class EngineHost {
         notifier.onCancelCountdown = { [weak engine] in engine?.cancelNextAction() }
         // Only while that continue is still unconfirmed, so a late tap can't start a continue for a later stop.
         notifier.onSendAgain = { [weak engine] threadId in
-            guard let engine, engine.tabs.contains(where: { $0.threadId == threadId && $0.continueStatus == .unconfirmed })
-            else { return }
+            guard let engine, engine.canSendAgain(threadId: threadId) else { return }
             Task { await engine.continueNow(threadId: threadId) }
         }
 
@@ -99,6 +100,14 @@ final class EngineHost {
 
         engine.start()
         onChange?()
+    }
+
+    /// "Open chat": shows the chat in ChatGPT. Only ever on the owner's click, as it starts ChatGPT when
+    /// that is closed.
+    func openDesktopChat(threadId: String) {
+        if !ChatGPTApp.openChat(threadId: threadId, using: { NSWorkspace.shared.open($0) }) {
+            Self.logger.error("ChatGPT chat not opened")
+        }
     }
 
     /// Keep-awake follows at once; the Engine's extra tick waits until the changes stop for a second.

@@ -247,6 +247,13 @@ public final class Engine: ObservableObject {
         await exclusive { await self.runContinueNow(threadId) }
     }
 
+    /// Whether a continue for `threadId`, in a Terminal tab or a ChatGPT desktop chat, is still
+    /// unconfirmed, so that "Send again" applies.
+    public func canSendAgain(threadId: String) -> Bool {
+        tabs.contains { $0.threadId == threadId && $0.continueStatus == .unconfirmed }
+            || desktopThreads.contains { $0.threadId == threadId && $0.continueStatus == .unconfirmed }
+    }
+
     public func setGuarded(_ tab: TabRef, _ on: Bool) {
         state.guardedTabs.removeAll { $0.ref == tab }
         state.untickedTabs.removeAll { $0 == tab }
