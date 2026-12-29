@@ -1646,9 +1646,12 @@ struct EngineDesktopTests {
         await h.run(for: 30)
         #expect(h.env.keepAwake.value == [true])
 
+        #expect(h.engine.desktopAppIsRunning)
+
         if byMode { h.settings.value.desktopMode = .off } else { h.env.app.value = .notInstalled }
         await h.run(for: 60)
         #expect(!h.engine.watchesDesktop)
+        #expect(!h.engine.desktopAppIsRunning)
         #expect(h.engine.desktopThreads.isEmpty)
         #expect(h.engine.sessions.map(\.threadId) == ["tui"])
         #expect(h.env.keepAwake.value == [true, false])
@@ -1657,5 +1660,7 @@ struct EngineDesktopTests {
         if byMode { h.settings.value.desktopMode = .notifyOnly } else { h.env.app.value = .notRunning }
         await h.run(for: 30)
         #expect(h.desktop("chat")?.isGuarded == true)
+        #expect(h.engine.watchesDesktop)
+        #expect(h.engine.desktopAppIsRunning == byMode)
     }
 }

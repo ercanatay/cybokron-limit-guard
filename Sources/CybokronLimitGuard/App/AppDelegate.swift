@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         return await StoredChartFeed.load()
     })
+    private var desktopChatsWindow: DesktopChatsWindowController?
     private let settingsStore = JSONStore<Settings>(url: AppPaths.settingsURL, schemaVersion: 1)
     private lazy var settingsWindow = SettingsWindowController(
         store: settingsStore,
@@ -65,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showActivity: { [weak self] in self?.activityWindow.show() },
                 showChart: { [weak self] in self?.chartWindow.show() },
                 showAbout: { [weak self] in self?.aboutWindow.show() },
+                showDesktopChats: { [weak self] in self?.showDesktopChats() },
                 resetSettings: { SettingsReset.run(store: store) }
             ),
             notifier: engineHost.notifier,
@@ -128,6 +130,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             statusItem?.show()
         }
+    }
+
+    private func showDesktopChats() {
+        guard let model = statusItem?.model else { return }
+        let window = desktopChatsWindow ?? DesktopChatsWindowController(model: model)
+        desktopChatsWindow = window
+        window.show()
     }
 
     #if DEBUG

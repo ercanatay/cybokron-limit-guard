@@ -88,6 +88,14 @@ final class SettingsModel: ObservableObject {
         )
     }
 
+    /// "Guard new chats automatically": covers the chats created after it was turned on.
+    var guardNewDesktopThreads: Binding<Bool> {
+        Binding(
+            get: { self.settings.guardNewDesktopThreadsAutomatically },
+            set: { on in self.mutate { $0.setGuardNewDesktopThreads(on, now: Date()) } }
+        )
+    }
+
     // MARK: Launch at login
 
     var launchAtLogin: Bool { loginItemState != .disabled }

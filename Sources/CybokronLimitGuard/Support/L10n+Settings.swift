@@ -99,6 +99,14 @@ extension L10n.Settings {
         static func minGap(_ minutes: Int) -> String {
             tr("settings.continue.minGap", "Minimum gap between continues: %ld min", minutes)
         }
+        static var desktopMode: String { tr("settings.continue.desktop.mode", "ChatGPT desktop chats") }
+        static var desktopAutomatic: String { tr("settings.continue.desktop.automatic", "Continue automatically") }
+        static var desktopNotifyOnly: String { tr("settings.continue.desktop.notifyOnly", "Only notify me") }
+        static var desktopOff: String { tr("settings.continue.desktop.off", "Off") }
+        static var desktopGuardNew: String { tr("settings.continue.desktop.guardNew", "Guard new chats automatically") }
+        static var desktopGuardNewHelp: String {
+            tr("settings.continue.desktop.guardNewHelp", "Off: you choose which chats to guard from the menu.")
+        }
         static var textsHeader: String { tr("settings.continue.texts.header", "Continue text by language") }
         static var textsFooter: String {
             tr(

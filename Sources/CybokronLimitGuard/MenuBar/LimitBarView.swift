@@ -81,6 +81,14 @@ enum PopoverFormat {
         formatter(template).string(from: date)
     }
 
+    /// "12 min. ago"; "now" under a minute (and for a clock set back).
+    static func relative(_ date: Date, now: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.dateTimeStyle = .named
+        formatter.unitsStyle = .short
+        return formatter.localizedString(for: now.timeIntervalSince(date) < 60 ? now : date, relativeTo: now)
+    }
+
     @MainActor private static var formatters: [String: DateFormatter] = [:]
 
     /// One formatter per template, locale and time zone (a changed locale or zone gets new ones).
