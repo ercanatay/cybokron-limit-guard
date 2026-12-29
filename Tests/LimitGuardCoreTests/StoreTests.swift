@@ -215,3 +215,97 @@ struct SettingsRecoveryTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.url.path) == ["settings.json"])
     }
 }
+
+@Suite("Desktop state and settings")
+struct DesktopStoreTests {
+    private let date = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private func withStore<Value: Codable>(
+        _ type: Value.Type, json: String? = nil, _ body: (JSONStore<Value>) throws -> Void
+    ) throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let store = JSONStore<Value>(url: dir.url.appending(path: "file.json"), schemaVersion: 1)
+        if let json { try Data(json.utf8).write(to: store.url) }
+        try body(store)
+    }
+
+    @Test func stateFromV011DecodesWithoutDesktopFields() throws {
+        let json = """
+        {"schemaVersion":1,"paused":true,"expiryNotified":["credit-1"],
+         "loop":{"t1":{"consecutive":2,"shortTurnsInARow":0}},
+         "guardedTabs":[{"addedAt":"2026-10-29T10:00:00Z","ref":{"tabIndex":1,"tty":"/dev/ttys004","windowId":3}}],
+         "untickedTabs":[],"pendingDeliveries":[],"stops":{},"settledStops":{"t1":"u1"}}
+        """
+        try withStore(AppState.self, json: json) { store in
+            let state = try #require(try store.load())
+            #expect(state.guardedDesktopThreads.isEmpty && state.untickedDesktopThreads.isEmpty)
+            #expect(state.paused && state.loop["t1"]?.consecutive == 2)
+            #expect(state.guardedTabs.count == 1 && state.settledStops == ["t1": "u1"])
+        }
+    }
+
+    @Test func desktopGuardsSurviveRoundTrip() throws {
+        try withStore(AppState.self) { store in
+            var state = AppState()
+            state.guardedDesktopThreads = [GuardedDesktopThread(threadId: "d1", addedAt: date)]
+            state.untickedDesktopThreads = ["d2", "d3"]
+            try store.save(state)
+            #expect(try store.load() == state)
+        }
+    }
+
+    @Test func newChatGuardingIsOffByDefault() throws {
+        try withStore(Settings.self, json: #"{"schemaVersion":1,"guardNewTabsAutomatically":true}"#) { store in
+            for settings in [Settings(), try #require(try store.load())] {
+                #expect(!settings.guardNewDesktopThreadsAutomatically)
+                #expect(settings.guardNewDesktopThreadsSince == nil)
+                #expect(settings.desktopMode == Settings.defaultDesktopMode)
+                #expect(settings.desktopMode == .notifyOnly)
+            }
+        }
+    }
+
+    @Test(arguments: [#""sometimes""#, #""""#, "5", "true", "null", "{}", "[]"])
+    func unknownDesktopModeDecodesToOff(value: String) throws {
+        let json = #"{"schemaVersion":1,"countdownSeconds":30,"desktopMode":\#(value)}"#
+        try withStore(Settings.self, json: json) { store in
+            let settings = try #require(try store.load())
+            #expect(settings.desktopMode == .off)
+            #expect(settings.countdownSeconds == 30)
+        }
+    }
+
+    @Test(arguments: DesktopContinueMode.allCases)
+    func desktopSettingsSurviveRoundTrip(mode: DesktopContinueMode) throws {
+        try withStore(Settings.self) { store in
+            var settings = Settings()
+            settings.desktopMode = mode
+            settings.guardNewDesktopThreadsAutomatically = true
+            settings.guardNewDesktopThreadsSince = date
+            try store.save(settings)
+            #expect(try store.load() == settings)
+        }
+    }
+
+    @Test func unknownExtraKeysAreIgnored() throws {
+        let settings = #"{"schemaVersion":1,"desktopMode":"automatic","desktopFuture":{"a":1}}"#
+        try withStore(Settings.self, json: settings) { store in
+            let loaded = try #require(try store.load())
+            #expect(loaded.desktopMode == .automatic)
+        }
+        let state = #"{"schemaVersion":1,"guardedDesktopThreads":[{"threadId":"d1","addedAt":"2026-12-29T10:00:00Z","future":1}],"desktopFuture":1}"#
+        try withStore(AppState.self, json: state) { store in
+            let loaded = try #require(try store.load())
+            #expect(loaded.guardedDesktopThreads.map(\.threadId) == ["d1"])
+        }
+    }
+
+    @Test func startDateIsDroppedWhileNewChatGuardingIsOff() {
+        var settings = Settings()
+        settings.guardNewDesktopThreadsSince = date
+        #expect(settings.clamped().guardNewDesktopThreadsSince == nil)
+        settings.guardNewDesktopThreadsAutomatically = true
+        #expect(settings.clamped().guardNewDesktopThreadsSince == date)
+    }
+}

@@ -30,6 +30,18 @@ public struct GuardedTab: Codable, Equatable {
     }
 }
 
+/// A guarded ChatGPT desktop chat. The thread id is its whole identity, so the guard survives a
+/// relaunch of the app or the Mac.
+public struct GuardedDesktopThread: Codable, Equatable, Sendable {
+    public var threadId: String
+    public var addedAt: Date
+
+    public init(threadId: String, addedAt: Date) {
+        self.threadId = threadId
+        self.addedAt = addedAt
+    }
+}
+
 public struct ScheduledContinue: Codable, Equatable {
     public var threadId: String
     public var text: String
@@ -102,6 +114,9 @@ public struct AppState: Codable, Equatable {
     public var settledStops: [String: String] = [:]
     /// Tabs the owner unticked; never guarded automatically while the tab lives.
     public var untickedTabs: [TabRef] = []
+    public var guardedDesktopThreads: [GuardedDesktopThread] = []
+    /// Thread ids the owner unticked; never guarded automatically.
+    public var untickedDesktopThreads: Set<String> = []
     /// Pause (automatic continues and spends) survives a relaunch.
     public var paused = false
 
@@ -118,6 +133,8 @@ public struct AppState: Codable, Equatable {
         stops = try c.decodeIfPresent([String: StopInfo].self, forKey: .stops) ?? [:]
         settledStops = try c.decodeIfPresent([String: String].self, forKey: .settledStops) ?? [:]
         untickedTabs = try c.decodeIfPresent([TabRef].self, forKey: .untickedTabs) ?? []
+        guardedDesktopThreads = try c.decodeIfPresent([GuardedDesktopThread].self, forKey: .guardedDesktopThreads) ?? []
+        untickedDesktopThreads = try c.decodeIfPresent(Set<String>.self, forKey: .untickedDesktopThreads) ?? []
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
     }
 }
