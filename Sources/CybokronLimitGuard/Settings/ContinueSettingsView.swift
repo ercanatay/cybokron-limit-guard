@@ -1,7 +1,7 @@
 import LimitGuardCore
 import SwiftUI
 
-/// Continue: auto-continue and its limits, the language → text table and the fallback text.
+/// Continue: auto-continue and its limits, ChatGPT desktop chats, the language → text table and the fallback text.
 struct ContinueSettingsView: View {
     @ObservedObject var model: SettingsModel
 
@@ -32,6 +32,20 @@ struct ContinueSettingsView: View {
                         ),
                         in: SettingsLimits.minGapMinutes
                     )
+                }
+
+                Section {
+                    Picker(L10n.Settings.Continue.desktopMode, selection: model.binding(\.desktopMode)) {
+                        Text(L10n.Settings.Continue.desktopAutomatic).tag(DesktopContinueMode.automatic)
+                        Text(L10n.Settings.Continue.desktopNotifyOnly).tag(DesktopContinueMode.notifyOnly)
+                        Text(L10n.Settings.Continue.desktopOff).tag(DesktopContinueMode.off)
+                    }
+                    Toggle(L10n.Settings.Continue.desktopGuardNew, isOn: model.guardNewDesktopThreads)
+                        .disabled(model.settings.desktopMode == .off)
+                } footer: {
+                    Text(L10n.Settings.Continue.desktopGuardNewHelp)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section {

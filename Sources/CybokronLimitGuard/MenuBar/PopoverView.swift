@@ -76,7 +76,7 @@ private struct EngineSections: View {
                 NextActionView(action: next, tabs: engine.tabs, palette: palette) { engine.cancelNextAction() }
             }
             ResetCreditsView(engine: engine, model: model, isReadOnly: isReadOnly, palette: palette)
-            GuardedTabsView(engine: engine, model: model, isReadOnly: isReadOnly, palette: palette)
+            GuardedTabsView(engine: engine, model: model, isReadOnly: isReadOnly, palette: palette, closePopover: closePopover)
         }
         .padding(PanelMetrics.l)
     }

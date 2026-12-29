@@ -69,6 +69,8 @@ public final class Engine: ObservableObject {
     @Published public private(set) var desktopThreads: [EngineDesktopThread] = []
     /// False while desktop chats are turned off or ChatGPT isn't installed: there is no list to show.
     @Published public private(set) var watchesDesktop = false
+    /// Whether ChatGPT was open at the last look; false while desktop chats are not watched.
+    @Published public private(set) var desktopAppIsRunning = false
     @Published public private(set) var nextAction: NextAction?
     @Published public private(set) var forecast = EngineForecast()
     @Published public private(set) var usage: UsageReport?
@@ -366,9 +368,12 @@ public final class Engine: ObservableObject {
     /// While desktop chats are off they are not even read; their guards stay for when they are on again.
     private func scanSessions() async {
         if settings.desktopMode != .off {
-            watchesDesktop = await dependencies.environment.desktopApp() != .notInstalled
+            let app = await dependencies.environment.desktopApp()
+            watchesDesktop = app != .notInstalled
+            desktopAppIsRunning = app == .running
         } else {
             watchesDesktop = false
+            desktopAppIsRunning = false
         }
         if watchesDesktop {
             let guarded = Set(state.guardedDesktopThreads.map(\.threadId))
