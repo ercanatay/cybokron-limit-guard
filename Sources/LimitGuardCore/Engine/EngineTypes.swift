@@ -30,6 +30,8 @@ public enum EngineNote: Equatable, Sendable {
     case limitIsBack
     /// The limit is back and this guarded ChatGPT desktop chat waits for the owner to continue it.
     case desktopReady(threadId: String)
+    /// The limit is back, but ChatGPT is closed; the guarded chat continues once the owner opens it (D39).
+    case desktopClosed(threadId: String)
     case continueCountdown(threadId: String, seconds: Int)
     case continueSent(threadId: String)
     case continueSkipped(threadId: String, reason: String)
@@ -46,7 +48,7 @@ public enum EngineNote: Equatable, Sendable {
     public func isEnabled(in toggles: NotificationToggles) -> Bool {
         switch self {
         case .limitReached, .limitStillReached: return toggles.limitReached
-        case .limitIsBack, .desktopReady: return toggles.limitIsBack
+        case .limitIsBack, .desktopReady, .desktopClosed: return toggles.limitIsBack
         case .continueCountdown, .continueSent: return toggles.continueSent
         case .continueSkipped, .unconfirmed, .loopStopped, .runawayStopped: return toggles.continueSkipped
         case .resetUsed, .resetResultUnknown: return toggles.resetUsed
@@ -58,7 +60,7 @@ public enum EngineNote: Equatable, Sendable {
     var activityKind: ActivityKind {
         switch self {
         case .limitReached, .limitStillReached: return .limitReached
-        case .limitIsBack, .desktopReady: return .limitIsBack
+        case .limitIsBack, .desktopReady, .desktopClosed: return .limitIsBack
         case .continueCountdown: return .continueScheduled
         case .continueSent: return .continueSent
         case .continueSkipped: return .continueSkipped
@@ -74,7 +76,8 @@ public enum EngineNote: Equatable, Sendable {
     public var threadId: String? {
         switch self {
         case let .continueCountdown(id, _), let .continueSent(id), let .continueSkipped(id, _),
-             let .unconfirmed(id), let .loopStopped(id), let .runawayStopped(id), let .desktopReady(id):
+             let .unconfirmed(id), let .loopStopped(id), let .runawayStopped(id), let .desktopReady(id),
+             let .desktopClosed(id):
             return id
         default:
             return nil
@@ -84,6 +87,7 @@ public enum EngineNote: Equatable, Sendable {
     var detail: String? {
         switch self {
         case .limitStillReached: return "still reached after resetsAt + 1 h"
+        case .desktopClosed: return Localization.string("notify.desktopClosed.title", "ChatGPT is closed")
         case let .continueCountdown(_, seconds): return "countdown \(seconds) s"
         case let .continueSkipped(_, reason): return reason
         case let .resetUsed(outcome): return "outcome \(outcome)"
@@ -113,6 +117,8 @@ public struct NextAction: Equatable, Sendable {
 
 /// Where the continue of a waiting thread stands, when it is not simply waiting for its turn.
 public enum ContinueStatus: Equatable, Sendable {
+    /// The continue is in a ChatGPT desktop chat's queue, from where it can still be taken back.
+    case queued
     /// A continue was sent and Codex has not shown it yet (within the confirmation window).
     case confirming
     /// A continue was sent and not confirmed in time: it is never resent on its own ("Send again", D24).
@@ -200,11 +206,22 @@ public protocol EngineEnvironment: Sendable {
     func setKeepAwake(_ on: Bool) async
     /// The ChatGPT desktop app; without it desktop chats are ignored, as when they are turned off.
     func desktopApp() async -> DesktopAppStatus
+    /// Makes a running ChatGPT load the chat, so that it finds the message in the chat's queue. Must not
+    /// start ChatGPT or bring it to the front.
+    func wakeDesktopThread(_ threadId: String) async
+    /// Whether a desktop chat's project folder is still there.
+    func projectFolderExists(_ path: String) async -> Bool
 }
 
 extension EngineEnvironment {
     /// For environments that can't tell: the chats in the index are shown.
     public func desktopApp() async -> DesktopAppStatus { .running }
+    /// For environments without ChatGPT.
+    public func wakeDesktopThread(_ threadId: String) async {}
+    public func projectFolderExists(_ path: String) async -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
 }
 
 /// Where sessions come from (`SessionScanner` in the app).

@@ -94,6 +94,26 @@ struct SessionTests {
         #expect(try state("rollout-overloaded.jsonl").lastStop == .otherError("server_overloaded"))
     }
 
+    /// Decides whether another chat in the same folder may continue. The last case is a tail in the middle
+    /// of a turn that has written more than the reader's window.
+    @Test func turnIsRunningBetweenItsStartAndItsEnd() {
+        let at = Date(timeIntervalSince1970: 100)
+        let meta = RolloutEvent.sessionMeta(id: "a", cwd: "/x", originator: nil, cliVersion: nil)
+        let start = RolloutEvent.taskStarted(turnId: "t", at: at)
+        let cases: [([RolloutEvent], Bool)] = [
+            ([], false), ([meta], false),
+            ([meta, start], true), ([meta, start, .other], true),
+            ([meta, start, .taskComplete(turnId: "t", at: at, errorInfo: nil)], false),
+            ([meta, start, .taskComplete(turnId: "t", at: at, errorInfo: "usage_limit_exceeded")], false),
+            ([meta, start, .turnAborted(at: at), .other], false),
+            ([meta, .taskComplete(turnId: "t", at: at, errorInfo: nil), start], true),
+            ([meta, .other, .other], true),
+        ]
+        for (events, expected) in cases {
+            #expect(RolloutDigest(events: events).isTurnRunning == expected, "\(events)")
+        }
+    }
+
     @Test func errorShapesAreTolerated() throws {
         let dir = try TemporaryDirectory()
         defer { dir.remove() }

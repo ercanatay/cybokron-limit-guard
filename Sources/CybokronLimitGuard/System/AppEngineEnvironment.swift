@@ -1,8 +1,11 @@
 import AppKit
 import LimitGuardCore
+import OSLog
 
 /// The Engine's view of the system: Codex tabs from `ps`/`lsof`, the ChatGPT app, notifications, keep-awake.
 struct AppEngineEnvironment: EngineEnvironment {
+    private static let logger = Logger(subsystem: "com.cybokron.limitguard", category: "environment")
+
     let lister = CodexProcessLister()
     let notifier: Notifier
     let keepAwake: KeepAwake
@@ -26,5 +29,19 @@ struct AppEngineEnvironment: EngineEnvironment {
                 NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
             },
             isInstalled: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil })
+    }
+
+    @MainActor
+    func wakeDesktopThread(_ threadId: String) async {
+        // Opening the link would start a closed ChatGPT (D39).
+        guard await desktopApp() == .running, let url = ChatGPTApp.wakeURL(threadId: threadId) else { return }
+        // Without this ChatGPT would come to the front (S8).
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        do {
+            _ = try await NSWorkspace.shared.open(url, configuration: configuration)
+        } catch {
+            Self.logger.error("ChatGPT chat not woken: \(String(describing: error), privacy: .public)")
+        }
     }
 }

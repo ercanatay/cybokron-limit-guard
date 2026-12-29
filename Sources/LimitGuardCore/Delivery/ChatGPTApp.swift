@@ -15,10 +15,19 @@ public enum ChatGPTApp {
     /// `codex://threads/<uuid>`; nil unless `threadId` is exactly a UUID. The link is built from the
     /// parsed UUID, never from the text itself.
     public static func chatURL(threadId: String) -> URL? {
+        canonicalId(threadId).flatMap { URL(string: "codex://threads/\($0)") }
+    }
+
+    /// `codex://threads/wake/<uuid>`, under the same rule: ChatGPT loads the chat in the background when its
+    /// queue holds a message (spike S8).
+    public static func wakeURL(threadId: String) -> URL? {
+        canonicalId(threadId).flatMap { URL(string: "codex://threads/wake/\($0)") }
+    }
+
+    private static func canonicalId(_ threadId: String) -> String? {
         guard let uuid = UUID(uuidString: threadId) else { return nil }
         let id = uuid.uuidString.lowercased()
-        guard id == threadId.lowercased() else { return nil }
-        return URL(string: "codex://threads/\(id)")
+        return id == threadId.lowercased() ? id : nil
     }
 
     /// Opens the chat with `open`; false, and `open` isn't called, when `threadId` is no UUID.

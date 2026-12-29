@@ -91,7 +91,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         } else {
             // The countdown is over once the continue is sent, skipped or stopped.
             switch note {
-            case .continueSent, .continueSkipped, .unconfirmed, .loopStopped, .runawayStopped:
+            case .continueSent, .continueSkipped, .unconfirmed, .loopStopped, .runawayStopped, .desktopClosed:
                 center.removeDeliveredNotifications(withIdentifiers: [Self.countdownIdentifier])
             default:
                 break
@@ -110,6 +110,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case .limitStillReached: return L10n.Notify.limitStillReached
         case .limitIsBack: return L10n.Notify.limitIsBack
         case .desktopReady: return L10n.Notify.desktopReady
+        case .desktopClosed: return L10n.Notify.desktopClosed
         case let .continueCountdown(_, seconds): return L10n.Notify.countdown(seconds)
         case .continueSent: return L10n.Notify.continueSent
         case let .continueSkipped(_, reason): return L10n.Notify.continueSkipped(reason)

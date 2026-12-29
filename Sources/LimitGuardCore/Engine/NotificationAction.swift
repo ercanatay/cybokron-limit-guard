@@ -3,7 +3,7 @@ public enum NotificationAction: String, CaseIterable, Sendable {
     case cancelCountdown = "limitguard.countdown.cancel"
     /// On an unconfirmed continue (D24).
     case sendAgain = "limitguard.unconfirmed.sendAgain"
-    /// On a ChatGPT desktop chat that waits for its owner.
+    /// On a ChatGPT desktop chat that waits for its owner, or for ChatGPT to be opened.
     case openChat = "limitguard.desktopReady.openChat"
 
     /// The notification category that shows this button.
@@ -22,7 +22,7 @@ extension EngineNote {
         switch self {
         case .continueCountdown: return .cancelCountdown
         case .unconfirmed: return .sendAgain
-        case .desktopReady: return .openChat
+        case .desktopReady, .desktopClosed: return .openChat
         default: return nil
         }
     }

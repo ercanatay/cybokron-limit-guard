@@ -386,6 +386,8 @@
 "notify.runawayStopped.body" = "Continued turns keep ending within a minute, so Limit Guard stopped.";
 "notify.desktopReady.body" = "A ChatGPT chat is waiting. Open it to continue.";
 "notify.desktopReady.title" = "Your limit is back";
+"notify.desktopClosed.body" = "Open ChatGPT and the guarded chat continues.";
+"notify.desktopClosed.title" = "ChatGPT is closed";
 "notify.resetUsed.reset.title" = "Reset credit used";
 "notify.resetUsed.reset.body" = "Your Codex limits were reset.";
 "notify.resetUsed.nothing.title" = "Nothing to reset";

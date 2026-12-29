@@ -40,6 +40,12 @@ extension L10n {
                 tr("notify.desktopReady.body", "A ChatGPT chat is waiting. Open it to continue.")
             )
         }
+        static var desktopClosed: (title: String, body: String) {
+            (
+                tr("notify.desktopClosed.title", "ChatGPT is closed"),
+                tr("notify.desktopClosed.body", "Open ChatGPT and the guarded chat continues.")
+            )
+        }
         static func countdown(_ seconds: Int) -> (title: String, body: String) {
             (
                 tr("notify.countdown.title", "Continuing in %ld s", seconds),

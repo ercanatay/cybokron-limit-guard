@@ -46,6 +46,8 @@ public struct SessionState: Equatable, Sendable {
     public var lastStop: StopKind
     /// A user message, a new turn or an aborted turn appeared after the last turn ended.
     public var userActivityAfterStop: Bool
+    /// The newest turn has started and not ended. Stays true when Codex was killed in the middle of one.
+    public var isTurnRunning = false
     public var lastActivityAt: Date
     /// Seconds from `task_started` to `task_complete` of the last turns, oldest first.
     public var lastTurnDurations: [TimeInterval]
@@ -98,6 +100,7 @@ public struct SessionState: Equatable, Sendable {
             languageSample: digest.languageSample,
             seenClientMessageIds: digest.clientMessageIds
         )
+        state.isTurnRunning = digest.isTurnRunning
         switch state.host {
         case .terminal: state.title = thread.title.isEmpty ? nil : thread.title
         case .desktop: state.name = SessionName.make(name: thread.name, cwd: state.cwd)
@@ -115,6 +118,7 @@ struct RolloutDigest: Equatable {
     var originator: String?
     var lastStop = StopKind.none
     var userActivityAfterStop = false
+    var isTurnRunning = false
     var lastEventAt: Date?
     var lastTurnDurations: [TimeInterval] = []
     var languageSample = ""
@@ -126,6 +130,14 @@ struct RolloutDigest: Equatable {
         var startedAt: [String: Date] = [:]
         var durations: [TimeInterval] = []
         var userTexts: [String] = []
+        // A tail in the middle of a long turn has neither its start nor its end.
+        isTurnRunning = events.contains { if case .sessionMeta = $0 { return false } else { return true } }
+            && !events.contains {
+                switch $0 {
+                case .taskStarted, .taskComplete, .turnAborted: return true
+                default: return false
+                }
+            }
 
         for event in events {
             if let date = event.date { lastEventAt = max(date, lastEventAt ?? date) }
@@ -136,6 +148,7 @@ struct RolloutDigest: Equatable {
             case let .taskStarted(turnId, at):
                 startedAt[turnId] = at
                 userActivityAfterStop = true
+                isTurnRunning = true
             case let .taskComplete(turnId, at, errorInfo):
                 if let started = startedAt.removeValue(forKey: turnId) {
                     durations.append(at.timeIntervalSince(started))
@@ -146,12 +159,14 @@ struct RolloutDigest: Equatable {
                 case let info?: lastStop = .otherError(info)
                 }
                 userActivityAfterStop = false
+                isTurnRunning = false
             case let .userMessage(text, _, clientMessageId):
                 userTexts.append(text)
                 if let clientMessageId { clientMessageIds.insert(clientMessageId) }
                 userActivityAfterStop = true
             case .turnAborted:
                 userActivityAfterStop = true
+                isTurnRunning = false
             case .other:
                 break
             }

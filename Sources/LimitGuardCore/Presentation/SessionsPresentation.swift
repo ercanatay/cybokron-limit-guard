@@ -54,7 +54,7 @@ public enum SessionsPresentation {
             let state: SessionRow.State
             if entry.threadId != nil {
                 switch entry.continueStatus {
-                case .confirming: state = .confirming
+                case .confirming, .queued: state = .confirming
                 case .unconfirmed: state = .unconfirmed
                 case .settled: state = entry.isGuarded ? .settled : .waitingNotGuarded
                 case nil: state = entry.isGuarded ? .waitingGuarded : .waitingNotGuarded
