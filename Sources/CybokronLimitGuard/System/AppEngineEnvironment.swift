@@ -1,6 +1,7 @@
+import AppKit
 import LimitGuardCore
 
-/// The Engine's view of the system: Codex tabs from `ps`/`lsof`, notifications, keep-awake.
+/// The Engine's view of the system: Codex tabs from `ps`/`lsof`, the ChatGPT app, notifications, keep-awake.
 struct AppEngineEnvironment: EngineEnvironment {
     let lister = CodexProcessLister()
     let notifier: Notifier
@@ -16,5 +17,14 @@ struct AppEngineEnvironment: EngineEnvironment {
 
     func setKeepAwake(_ on: Bool) async {
         await keepAwake.set(on)
+    }
+
+    @MainActor
+    func desktopApp() async -> DesktopAppStatus {
+        ChatGPTApp.status(
+            isRunning: { id in
+                NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
+            },
+            isInstalled: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil })
     }
 }

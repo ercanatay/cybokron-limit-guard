@@ -9,38 +9,42 @@ import UserNotifications
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private nonisolated static let logger = Logger(subsystem: "com.cybokron.limitguard", category: "notifier")
     private static let explainedKey = "notifications.permissionExplained"
-    private static let countdownCategory = "limitguard.countdown"
-    private nonisolated static let cancelAction = "limitguard.countdown.cancel"
     private static let countdownIdentifier = "limitguard.countdown"
-    private static let unconfirmedCategory = "limitguard.unconfirmed"
-    private nonisolated static let sendAgainAction = "limitguard.unconfirmed.sendAgain"
     private nonisolated static let threadIdKey = "threadId"
 
     /// Called when the owner presses "Cancel" on the countdown notification.
     var onCancelCountdown: (() -> Void)?
     /// Called with the thread id when the owner presses "Send again" on an unconfirmed continue (D24).
     var onSendAgain: ((String) -> Void)?
+    /// Called with the thread id when the owner presses "Open chat" on a waiting ChatGPT desktop chat.
+    var onOpenChat: ((String) -> Void)?
 
     /// Notifications need an app bundle (a bare `swift run` binary has none).
     private var center: UNUserNotificationCenter? {
         Bundle.main.bundleURL.pathExtension == "app" ? UNUserNotificationCenter.current() : nil
     }
 
-    /// Sets up the Cancel action and, the first time, explains and then asks for permission. Call
+    /// Sets up the actions and, the first time, explains and then asks for permission. Call
     /// once the legal notice has been accepted.
     func start() {
         guard let center else { return }
         center.delegate = self
-        let cancel = UNNotificationAction(identifier: Self.cancelAction, title: L10n.Notify.cancelAction, options: [])
-        let sendAgain = UNNotificationAction(identifier: Self.sendAgainAction, title: L10n.Notify.sendAgainAction, options: [])
         // One call: it replaces every category registered before.
-        center.setNotificationCategories([
-            UNNotificationCategory(identifier: Self.countdownCategory, actions: [cancel], intentIdentifiers: []),
-            UNNotificationCategory(identifier: Self.unconfirmedCategory, actions: [sendAgain], intentIdentifiers: []),
-        ])
+        center.setNotificationCategories(Set(NotificationAction.allCases.map { action in
+            let button = UNNotificationAction(identifier: action.rawValue, title: Self.title(of: action), options: [])
+            return UNNotificationCategory(identifier: action.category, actions: [button], intentIdentifiers: [])
+        }))
         center.getNotificationSettings { settings in
             guard settings.authorizationStatus == .notDetermined else { return }
             Task { @MainActor in self.explainAndRequest() }
+        }
+    }
+
+    private static func title(of action: NotificationAction) -> String {
+        switch action {
+        case .cancelCountdown: return L10n.Notify.cancelAction
+        case .sendAgain: return L10n.Notify.sendAgainAction
+        case .openChat: return L10n.Notify.openChatAction
         }
     }
 
@@ -79,15 +83,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = text.title
         content.body = text.body
+        if let action = note.action { content.categoryIdentifier = action.category }
+        if let threadId = note.threadId { content.userInfo = [Self.threadIdKey: threadId] }
         var identifier = UUID().uuidString
         if case .continueCountdown = note {
             identifier = Self.countdownIdentifier
-            content.categoryIdentifier = Self.countdownCategory
         } else {
-            if case let .unconfirmed(threadId) = note {
-                content.categoryIdentifier = Self.unconfirmedCategory
-                content.userInfo = [Self.threadIdKey: threadId]
-            }
             // The countdown is over once the continue is sent, skipped or stopped.
             switch note {
             case .continueSent, .continueSkipped, .unconfirmed, .loopStopped, .runawayStopped:
@@ -108,8 +109,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case .limitReached: return L10n.Notify.limitReached
         case .limitStillReached: return L10n.Notify.limitStillReached
         case .limitIsBack: return L10n.Notify.limitIsBack
-        // Its own text (`notify.desktopReady.*`) comes with the other desktop strings.
-        case .desktopReady: return L10n.Notify.limitIsBack
+        case .desktopReady: return L10n.Notify.desktopReady
         case let .continueCountdown(_, seconds): return L10n.Notify.countdown(seconds)
         case .continueSent: return L10n.Notify.continueSent
         case let .continueSkipped(_, reason): return L10n.Notify.continueSkipped(reason)
@@ -135,15 +135,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        switch response.actionIdentifier {
-        case Self.cancelAction:
-            await MainActor.run { onCancelCountdown?() }
-        case Self.sendAgainAction:
-            // `userInfo` isn't Sendable: take the id out before going to the main actor.
-            guard let threadId = response.notification.request.content.userInfo[Self.threadIdKey] as? String else { return }
-            await MainActor.run { onSendAgain?(threadId) }
-        default:
-            break
+        // Nil for a click on the notification itself.
+        guard let action = NotificationAction(rawValue: response.actionIdentifier) else { return }
+        // `userInfo` isn't Sendable: take the id out before going to the main actor.
+        let threadId = response.notification.request.content.userInfo[Self.threadIdKey] as? String
+        await MainActor.run {
+            switch action {
+            case .cancelCountdown: onCancelCountdown?()
+            case .sendAgain: if let threadId { onSendAgain?(threadId) }
+            case .openChat: if let threadId { onOpenChat?(threadId) }
+            }
         }
     }
 }

@@ -876,6 +876,7 @@ struct EngineTests {
         #expect(h.engine.tabs.map(\.continueStatus) == [.confirming])
         await h.run(for: 150)
         #expect(h.engine.tabs.map(\.continueStatus) == [.unconfirmed])
+        #expect(h.engine.canSendAgain(threadId: "th1"))
         #expect(h.engine.tabs.map(\.isGuarded) == [true])
         await h.engine.continueNow(threadId: "th1")
         #expect(h.turnStarts().count == 2)
@@ -1615,6 +1616,34 @@ struct EngineDesktopTests {
         try h.put(.init(id: "chat", stoppedAt: nil, turn: "turn-3", updatedAt: h.clock.now))
         await h.run(for: 30)
         #expect(try h.state().desktopReadyNotified.isEmpty)
+    }
+
+    /// "Send again" applies to an unconfirmed continue of a desktop chat as to one in a tab. Nothing makes
+    /// one yet, so it comes from the state file.
+    @Test func sendAgainCoversDesktopChats() async throws {
+        let h = try DesktopHarness()
+        try h.put(.init(id: "chat"))
+        try h.put(.init(id: "other"))
+        h.limits(closed)
+        h.clock.advance(by: 10)
+        var state = AppState()
+        state.pendingDeliveries = [PendingDelivery(threadId: "chat", clientMessageId: UUID(), text: "devam et", sentAt: h.clock.now)]
+        try JSONStore<AppState>(url: h.dir.url.appending(path: "data/state.json"), schemaVersion: 1).save(state)
+        h.relaunch()
+
+        await h.engine.tick()
+        #expect(h.desktop("chat")?.continueStatus == .confirming)
+        #expect(!h.engine.canSendAgain(threadId: "chat"))
+        await h.run(for: 150)
+        #expect(h.desktop("chat")?.continueStatus == .unconfirmed)
+        #expect(h.engine.canSendAgain(threadId: "chat"))
+        #expect(!h.engine.canSendAgain(threadId: "other"))
+        #expect(!h.engine.canSendAgain(threadId: "missing"))
+        // There is no delivery for these chats yet: asking for it sends nothing.
+        h.limits(open)
+        h.loaded(["chat"])
+        await h.engine.continueNow(threadId: "chat")
+        #expect(h.writes.isEmpty)
     }
 
     /// The gate must be a fresh answer: a failing read after an open one tells nothing.
