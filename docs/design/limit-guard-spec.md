@@ -427,9 +427,9 @@ failed limits read counts as a closed gate. The pending delivery is saved, then 
 | Time after the add | Step |
 |---|---|
 | every 10 s | scan; the owner's activity, a closed ChatGPT, a pause, an untick, a cancel, another mode or a closed gate takes the message back |
-| 20 s | still queued: the wake link, once |
+| 20 s | still queued: the wake link, once, and only with a limits answer of at most 30 s that allows usage and a chat that still rests on its stop; never at launch before both were read |
 | 120 s | still queued: `thread/queue/delete` |
-| 10 s after a deletion | a new scan without our `client_id`: not sent. With it: sent |
+| 10 s after a deletion | a new scan without our `client_id`: not sent. With it: sent. A turn that has started since gets 120 s to show whose it is |
 
 - "Continue sent" is only said when the rollout shows our `client_id`, never when the message is queued.
 - An unknown outcome is never answered with another add. The queue and the rollout are asked for the same id;
@@ -438,8 +438,19 @@ failed limits read counts as a closed gate. The pending delivery is saved, then 
   other reason the stop is settled. Every attempt counts for the loop guard.
 - At launch, leftovers older than 120 s are withdrawn before anything else is sent. One that can't be
   withdrawn is kept and asked about hourly.
-- One message is queued at a time. A guarded chat whose folder another guarded chat works in waits for it;
-  a turn silent for 30 minutes no longer counts as working. "Continue now" does not wait for the folder.
+- One message is queued at a time. A chat waits while any other session uses its folder, "Continue now"
+  included: a Terminal session or chat, guarded or not, that works there (silent for less than 30 minutes),
+  a guarded Terminal session that is about to be continued there, or a message that may still be in a
+  queue. Terminal sessions never wait for a chat.
+- Turning auto-continue off takes back what was sent automatically, not what "Continue now" sent. Read-only
+  mode takes back both. A cancel or an untick is final, also during a withdrawal that would resume.
+- An add that failed and changed nothing is tried again after 30 s and 120 s, then given up.
+- Quitting withdraws first, for at most 3 s, and does not continue that stop again. A killed app can't; its
+  next launch does.
+- A stop that was to be continued and got too old is said once and settled.
+- With ChatGPT uninstalled for an hour, its queue is forgotten.
+- A downgrade to a version without desktop delivery (v0.1.1) ignores a message that is still queued: quit
+  the app normally first.
 - Queue support is probed with `thread/queue/list` when a guarded chat first waits, and again when ChatGPT
   is opened.
 

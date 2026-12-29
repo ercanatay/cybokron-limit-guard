@@ -103,6 +103,20 @@ public final class Engine: ObservableObject {
         var text: String
     }
 
+    private struct FailedAdd {
+        var turnId: String
+        var count: Int
+        var retryAt: Date
+    }
+
+    private enum FolderUse {
+        case free
+        /// Another session works in the folder, or is about to.
+        case busy
+        /// Only a message is in the way that couldn't be taken back out of a queue.
+        case stuck
+    }
+
     private let dependencies: Dependencies
     private let stateStore: JSONStore<AppState>
     private let activity: ActivityLog
@@ -141,6 +155,18 @@ public final class Engine: ObservableObject {
     private var lastQueueProbeAt: Date?
     /// Client message id → when its queue was last asked.
     private var queueLooks: [UUID: Date] = [:]
+    /// Adds to a chat's queue that failed and changed nothing, by thread id. Forgotten on relaunch.
+    private var failedAdds: [String: FailedAdd] = [:]
+    /// Desktop stops (thread|turn) whose countdown the owner was told about. A failed limits read starts it
+    /// over without telling again.
+    private var countdownTold: Set<String> = []
+    /// "Continue now" for a desktop chat whose folder another session is using: thread id → turn id.
+    /// Forgotten on relaunch.
+    private var folderWaits: [String: String] = [:]
+    /// Since when ChatGPT is neither installed nor found by the delivery.
+    private var desktopAppMissingSince: Date?
+    /// The app is quitting: nothing is sent any more.
+    private var isTerminating = false
     /// A continue went out since the last limits read.
     private var sentSinceRead = false
     private var countdown: Countdown?
@@ -212,6 +238,52 @@ public final class Engine: ObservableObject {
         loop = nil
     }
 
+    /// A message of ours may still wait in a desktop chat's queue, so quitting needs `prepareForTermination`.
+    public var hasQueuedMessages: Bool {
+        state.pendingDeliveries.contains { $0.mayBeQueued && $0.withdrawnAt == nil }
+    }
+
+    /// Stops for good and takes back what waits in the desktop chats' queues: with the app gone nobody would
+    /// withdraw it, and ChatGPT could send it days later without a look at the limits. Returns within
+    /// `timeout`; false when something may still be queued. The wish to take it back is saved first, so the
+    /// next launch finishes the job. A stop whose message is taken back for this isn't continued again.
+    @discardableResult
+    public func prepareForTermination(timeout: Duration) async -> Bool {
+        isTerminating = true
+        stop()
+        for pending in state.pendingDeliveries where pending.canBeWithdrawn {
+            requestWithdrawal(pending.clientMessageId, .quit)
+        }
+        guard hasQueuedMessages else { return true }
+        return await withCheckedContinuation { continuation in
+            let answer = FirstAnswer(continuation)
+            // Not in line behind a tick, which may be waiting on a slow server.
+            let work = Task {
+                await self.withdrawBeforeQuitting()
+                answer.give(!self.hasQueuedMessages)
+            }
+            Task {
+                try? await Task.sleep(for: timeout)
+                work.cancel()
+                answer.give(false)
+            }
+        }
+    }
+
+    private func withdrawBeforeQuitting() async {
+        // An add on its way has to come back first.
+        while let sending = sendingThread, !Task.isCancelled,
+              state.pendingDeliveries.contains(where: { $0.isDesktop && $0.threadId == sending }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        // Side by side: one that hangs doesn't hold up the others.
+        await withTaskGroup(of: Void.self) { group in
+            for pending in state.pendingDeliveries where pending.mayBeQueued && pending.withdrawnAt == nil {
+                group.addTask { await self.watchQueued(pending.clientMessageId, now: true) }
+            }
+        }
+    }
+
     /// Ticks now instead of at the next scheduled time (after wake from sleep, a settings change, …).
     public func wake() {
         sleeper?.cancel()
@@ -233,7 +305,7 @@ public final class Engine: ObservableObject {
     /// its message is taken back out of the queue unless ChatGPT was faster.
     public func cancelNextAction() {
         guard let target = nextContinue else {
-            let queued = state.pendingDeliveries.filter { $0.canBeWithdrawn && (sendingThread ?? $0.threadId) == $0.threadId }
+            let queued = state.pendingDeliveries.filter { $0.canBeCancelled && (sendingThread ?? $0.threadId) == $0.threadId }
             if let latest = queued.max(by: { $0.sentAt < $1.sentAt }) {
                 requestWithdrawal(latest.clientMessageId, .cancelled)
             } else if let thread = sendingThread, pendingWithdrawal(of: thread) == nil {
@@ -256,9 +328,14 @@ public final class Engine: ObservableObject {
     /// Cancels the continue of one session, wherever it stands: scheduled, counting down or still in a
     /// ChatGPT desktop chat's queue. Never touches another session's.
     public func cancelContinue(threadId: String) {
+        if folderWaits.removeValue(forKey: threadId) != nil {
+            logDesktop(.continueCancelled, threadId)
+            publishDesktopThreads()
+            return
+        }
         if nextContinue?.threadId == threadId {
             cancelNextAction()
-        } else if let pending = state.pendingDeliveries.first(where: { $0.threadId == threadId && $0.canBeWithdrawn }) {
+        } else if let pending = state.pendingDeliveries.first(where: { $0.threadId == threadId && $0.canBeCancelled }) {
             requestWithdrawal(pending.clientMessageId, .cancelled)
         } else if sendingThread == threadId, pendingWithdrawal(of: threadId) == nil {
             noteTooLateToCancel(threadId, target: nil)
@@ -274,8 +351,8 @@ public final class Engine: ObservableObject {
     /// continue): skips the countdown and the guarded check, never the gate or the confirmation.
     /// As an explicit owner action it also skips the loop guard and the minimum gap, and Pause does
     /// not block it (Pause stops automatic actions only). The notice, read-only and age rules still apply.
-    /// A ChatGPT desktop chat also needs the automatic mode, an open ChatGPT and its project folder, and as
-    /// with any other explicit action it doesn't wait for another chat in the same folder.
+    /// A ChatGPT desktop chat also needs the automatic mode, an open ChatGPT and its project folder. While
+    /// another session works in that folder the request waits for it (`ContinueStatus.waitingForFolder`).
     public func continueNow(threadId: String) async {
         await exclusive { await self.runContinueNow(threadId) }
         // The loop's next tick was planned before this message was queued.
@@ -309,12 +386,13 @@ public final class Engine: ObservableObject {
         } else {
             state.untickedDesktopThreads.insert(threadId)
             // Unticking also takes back what is on its way.
+            folderWaits[threadId] = nil
             if nextContinue?.threadId == threadId || countdown?.threadId == threadId {
                 countdown = nil
                 nextContinue = nil
                 nextAction = nil
             }
-            for pending in state.pendingDeliveries where pending.threadId == threadId && pending.canBeWithdrawn {
+            for pending in state.pendingDeliveries where pending.threadId == threadId && pending.canBeCancelled {
                 requestWithdrawal(pending.clientMessageId, .cancelled)
             }
         }
@@ -332,6 +410,8 @@ public final class Engine: ObservableObject {
             countdown = nil
             nextContinue = nil
             nextAction = nil
+            folderWaits = [:]
+            countdownTold = []
             for pending in state.pendingDeliveries where pending.canBeWithdrawn {
                 requestWithdrawal(pending.clientMessageId, .paused)
             }
@@ -384,8 +464,8 @@ public final class Engine: ObservableObject {
             Self.logger.error("reset ledger not expired: \(String(describing: error), privacy: .public)")
         }
         // Guards whose Codex process is gone (quit, reboot, update) never carry over to a new tab.
-        var next = state
-        if let listed = await dependencies.environment.terminalTabs() { next = pruned(next, present: listed) }
+        let listed = await dependencies.environment.terminalTabs()
+        let next = listed.map { pruned(state, present: $0) } ?? state
         if next != state || legacyTabsDropped, !save(next) { state = next }
         // Before anything new is sent: a message left in a desktop chat's queue must not go out days later.
         await watchDesktopQueue()
@@ -398,13 +478,14 @@ public final class Engine: ObservableObject {
     // MARK: - Tick
 
     private func runTick() async {
+        guard !isTerminating else { return }
         if !bootstrapped { await runBootstrap() }
         settings = dependencies.settings()
         await scanSessions()
         let countdownDue = countdown.map { now >= $0.until } ?? false
         // A countdown about to fire always gets a fresh read (spec §7.2 step 4); a stop seen for the
         // first time too, so it is classified while the windows still show which one stopped it.
-        if countdownDue || now >= nextLimitsReadAt || hasUnrecordedStop() { await readLimits() }
+        if countdownDue || now >= nextLimitsReadAt || hasUnrecordedStop() || needsReadToWake() { await readLimits() }
         await refreshUsageIfDue()
         await trackSessions()
         await watchDesktopQueue()
@@ -628,6 +709,10 @@ public final class Engine: ObservableObject {
                 state.desktopClosedNotified[id] = nil
                 changed = true
             }
+            if let awaited = state.desktopAwaited[id], awaited != waitingTurn {
+                state.desktopAwaited[id] = nil
+                changed = true
+            }
         }
         if changed { saveState() }
     }
@@ -643,6 +728,12 @@ public final class Engine: ObservableObject {
             if forcedReadStops.insert("\(session.threadId)|\(turn)").inserted { found = true }
         }
         return found
+    }
+
+    /// ChatGPT is about to be woken for a queued message, which takes a fresh answer (`mayWake`).
+    private func needsReadToWake() -> Bool {
+        guard snapshot.map({ !isFresh($0) }) ?? true else { return false }
+        return state.pendingDeliveries.contains { DesktopQueuePolicy.isDueForWake($0, now: now) }
     }
 
     private func resetLoop(_ threadId: String) {
@@ -817,8 +908,9 @@ public final class Engine: ObservableObject {
     private func continueStatus(of threadId: String) -> ContinueStatus? {
         if let pending = state.pendingDeliveries.first(where: { $0.threadId == threadId }) {
             if pending.isUnconfirmed(now: now) { return .unconfirmed }
-            return pending.canBeWithdrawn ? .queued : .confirming
+            return pending.canBeCancelled ? .queued : .confirming
         }
+        if folderWaits[threadId] != nil { return .waitingForFolder }
         guard let session = sessions.first(where: { $0.threadId == threadId }),
               case let .usageLimit(_, turn) = session.lastStop, state.settledStops[threadId] == turn else { return nil }
         return .settled
@@ -836,6 +928,7 @@ public final class Engine: ObservableObject {
         for id in gone {
             next.desktopReadyNotified[id] = nil
             next.desktopClosedNotified[id] = nil
+            next.desktopAwaited[id] = nil
         }
         if settings.guardNewDesktopThreadsAutomatically, let since = settings.guardNewDesktopThreadsSince {
             for session in scan.sessions where session.host == .desktop && session.threadSource == "user" {
@@ -909,6 +1002,8 @@ public final class Engine: ObservableObject {
 
     /// The limit is back but ChatGPT is closed. It is not opened for the owner, who is told once per stop (D39).
     private func tellDesktopClosed(_ id: String, turn: String) async {
+        // Whenever that will be: the countdown is then news again.
+        countdownTold.remove("\(id)|\(turn)")
         guard state.desktopClosedNotified[id] != turn else { return }
         state.desktopClosedNotified[id] = turn
         saveState()
@@ -926,6 +1021,33 @@ public final class Engine: ObservableObject {
 
     private static var desktopFolderMissingReason: String {
         Localization.string("engine.skip.desktopFolderMissing", "The chat's project folder no longer exists.")
+    }
+
+    private static var desktopExpiredReason: String {
+        Localization.string("engine.skip.desktopExpired", "This chat waited too long to continue automatically.")
+    }
+
+    /// A stop that was to be continued automatically got too old for it, most often because ChatGPT stayed
+    /// closed. Said once, as "it continues" was the last the owner heard of it.
+    private func giveUpExpiredDesktopStops() async {
+        guard continuesDesktop else { return }
+        for session in sessions where session.host == .desktop && session.rolloutStatus == .read {
+            let id = session.threadId
+            guard case let .usageLimit(stopAt, turn) = session.lastStop, !session.userActivityAfterStop,
+                  state.desktopAwaited[id] == turn || state.desktopClosedNotified[id] == turn,
+                  state.settledStops[id] != turn, isGuarded(.desktop(threadId: id)),
+                  !state.pendingDeliveries.contains(where: { $0.threadId == id }),
+                  let info = state.stops[id], info.turnId == turn, ContinuePolicy.isTooOld(info, stopAt: stopAt, now: now)
+            else { continue }
+            settle(id, turn)
+            await skip(id, Self.desktopExpiredReason, target: .desktop(threadId: id))
+        }
+    }
+
+    private func rememberAwaited(_ id: String, turn: String) {
+        guard state.desktopAwaited[id] != turn else { return }
+        state.desktopAwaited[id] = turn
+        saveState()
     }
 
     /// Activity only, once per stop: the notification is `desktopReady`, with its "Open chat" button.
@@ -957,24 +1079,68 @@ public final class Engine: ObservableObject {
         let anotherIsQueued = state.pendingDeliveries.contains {
             $0.threadId != id && $0.mayBeQueued && !$0.isUnconfirmed(now: now)
         }
-        if anotherIsQueued || isFolderInUse(by: session) {
+        let use = folderUse(besides: session)
+        guard !anotherIsQueued, use == .free else {
             waitsForContinue = true
-            wantAwake = true
+            // Not for a message that may never leave its queue.
+            if anotherIsQueued || use == .busy { wantAwake = true }
             return false
         }
         return true
     }
 
-    /// Another guarded desktop chat works in the same folder, or is about to: two agents never change the
-    /// same files at once (D43).
-    private func isFolderInUse(by session: SessionState) -> Bool {
-        guard !session.cwd.isEmpty else { return false }
+    /// Whether another session uses the chat's folder: any Terminal session or desktop chat, guarded or not,
+    /// so that two agents never change the same files at once (D43). Only desktop chats wait; a Terminal
+    /// session that is about to be continued in the folder goes first, as it wouldn't wait itself.
+    private func folderUse(besides session: SessionState) -> FolderUse {
+        guard !session.cwd.isEmpty else { return .free }
         let folder = TabMatcher.normalize(session.cwd)
-        return desktopSessions.contains { other in
-            guard other.threadId != session.threadId, isGuarded(.desktop(threadId: other.threadId)), !other.cwd.isEmpty,
-                  TabMatcher.normalize(other.cwd) == folder else { return false }
-            let works = other.isTurnRunning && now.timeIntervalSince(other.lastActivityAt) < DesktopQueuePolicy.runningMaxSilence
-            return works || state.pendingDeliveries.contains { $0.threadId == other.threadId && !$0.isUnconfirmed(now: now) }
+        var result = FolderUse.free
+        for other in sessions where other.threadId != session.threadId && !other.cwd.isEmpty {
+            let use = folderUse(of: other)
+            if use != .free, TabMatcher.normalize(other.cwd) == folder {
+                if use == .busy { return .busy }
+                result = use
+            }
+        }
+        return result
+    }
+
+    private func folderUse(of session: SessionState) -> FolderUse {
+        if session.isTurnRunning, now.timeIntervalSince(session.lastActivityAt) < DesktopQueuePolicy.runningMaxSilence {
+            return .busy
+        }
+        let pending = state.pendingDeliveries.filter { $0.threadId == session.threadId }
+        if pending.contains(where: { !$0.isUnconfirmed(now: now) }) || isTerminalContinueDue(session) { return .busy }
+        return pending.contains(where: \.mayBeQueued) ? .stuck : .free
+    }
+
+    /// The session waits in a guarded Terminal tab and is the next to continue there.
+    private func isTerminalContinueDue(_ session: SessionState) -> Bool {
+        guard session.host == .terminal, automaticContinueAllowed, isWaiting(session),
+              case let .usageLimit(_, turn) = session.lastStop, state.settledStops[session.threadId] != turn,
+              let tab = mapping.first(where: { $0.value == session.threadId })?.key else { return false }
+        return isGuarded(.terminal(tab)) && !state.pendingDeliveries.contains { $0.threadId == session.threadId }
+    }
+
+    /// Sends the "Continue now" requests whose folder is free again, on a limits read of now.
+    private func sendFolderWaits() async {
+        for (id, turn) in folderWaits {
+            guard let chats = scannedDesktop else { return }
+            guard let session = chats[id], session.rolloutStatus == .read, !DesktopQueuePolicy.hasMovedOn(session, from: turn),
+                  !state.pendingDeliveries.contains(where: { $0.threadId == id }) else {
+                folderWaits[id] = nil
+                continue
+            }
+            let use = folderUse(besides: session)
+            guard use == .free else {
+                waitsForContinue = true
+                if use == .busy { wantAwake = true }
+                continue
+            }
+            await readLimits()
+            guard readError == nil, folderWaits.removeValue(forKey: id) != nil else { continue }
+            await continueByHand(id)
         }
     }
 
@@ -1033,8 +1199,10 @@ public final class Engine: ObservableObject {
     /// over; "Continue sent" is only said when the rollout shows the message.
     private func sendToDesktop(_ id: String, turn: String, text: String, reuse: PendingDelivery?, isManual: Bool) async {
         let target = GuardTarget.desktop(threadId: id)
-        guard let delivery = dependencies.desktopDelivery,
-              let pending = await store(id, turn: turn, text: text, target: target, reuse: reuse) else { return }
+        let wasSettled = state.settledStops[id] == turn
+        guard !isTerminating, let delivery = dependencies.desktopDelivery,
+              let pending = await store(id, turn: turn, text: text, target: target, reuse: reuse, isManual: isManual)
+        else { return }
         let messageId = pending.clientMessageId
         queueLooks[messageId] = nil
         sendingThread = id
@@ -1072,8 +1240,18 @@ public final class Engine: ObservableObject {
             dropUnsent(pending, restoring: reuse, reopening: true)
             if isManual { await skip(id, Self.desktopUnsupportedReason, target: target) } else { logDesktopUnsupported(id, turn: turn) }
         case let .failure(DesktopQueueError.failed(reason)):
-            dropUnsent(pending, restoring: reuse)
-            await skip(id, reason, target: target)
+            if pendingDelivery(messageId)?.withdrawal == .cancelled {
+                dropUnsent(pending, restoring: reuse)
+                logDesktop(.continueCancelled, id, text: pending.text)
+            } else if !isManual, let retryAt = nextTry(id, turn: turn) {
+                // Often only a slow or restarting server. The gate and everything else are looked at again.
+                dropUnsent(pending, restoring: reuse, reopening: true)
+                logDesktop(.error, id, text: pending.text, detail: "\(reason); next try \(retryAt.ISO8601Format())")
+            } else {
+                // A failed "Continue now" leaves the automatic continue as it was.
+                dropUnsent(pending, restoring: reuse, reopening: isManual && !wasSettled)
+                await skip(id, reason, target: target)
+            }
         case .failure(is CancellationError):
             // The Engine stops before anything was added.
             dropUnsent(pending, restoring: reuse, reopening: true)
@@ -1088,8 +1266,22 @@ public final class Engine: ObservableObject {
         publishDesktopThreads()
     }
 
+    /// Counts an add that failed without changing anything. Nil when it was the last try for this stop.
+    private func nextTry(_ id: String, turn: String) -> Date? {
+        let earlier = failedAdds[id].flatMap { $0.turnId == turn ? $0.count : nil } ?? 0
+        guard earlier < DesktopQueuePolicy.retryDelays.count else {
+            failedAdds[id] = nil
+            return nil
+        }
+        let retryAt = now.addingTimeInterval(DesktopQueuePolicy.retryDelays[earlier])
+        failedAdds[id] = FailedAdd(turnId: turn, count: earlier + 1, retryAt: retryAt)
+        return retryAt
+    }
+
     /// Nothing was added to the queue. What was known about an earlier attempt with the same id is kept.
+    /// `reopening` doesn't apply once the owner has cancelled it.
     private func dropUnsent(_ pending: PendingDelivery, restoring earlier: PendingDelivery?, reopening: Bool = false) {
+        let reopening = reopening && pendingDelivery(pending.clientMessageId)?.withdrawal != .cancelled
         state.pendingDeliveries.removeAll { $0.clientMessageId == pending.clientMessageId }
         if let earlier {
             state.pendingDeliveries.append(earlier)
@@ -1142,22 +1334,26 @@ public final class Engine: ObservableObject {
         queueLooks = queueLooks.filter { open.contains($0.key) }
     }
 
-    private func watchQueued(_ messageId: UUID) async {
+    /// `now`: whatever was asked last, and when.
+    private func watchQueued(_ messageId: UUID, now isUrgent: Bool = false) async {
         guard let delivery = dependencies.desktopDelivery, let first = pendingDelivery(messageId) else { return }
         if first.withdrawnAt != nil {
             await concludeWithdrawal(first)
             return
         }
-        guard DesktopQueuePolicy.isDueForLook(first, lastLook: queueLooks[messageId], now: now) else { return }
+        guard isUrgent || DesktopQueuePolicy.isDueForLook(first, lastLook: queueLooks[messageId], now: now) else { return }
         let appIsRunning = await dependencies.environment.desktopApp() == .running
         let id = first.threadId
+        // At launch nothing has been read yet: then this only takes back what has been there too long.
         let gate = snapshot.flatMap { isFresh($0) ? $0.ordinaryUsageAllowed : nil }
+        let session = scannedDesktop?[id], stopTurn = state.settledStops[id], isHealthy = effectiveHealth == .full
         let reason = DesktopQueuePolicy.withdrawal(
-            of: first, session: scannedDesktop?[id], stopTurn: state.settledStops[id], gate: gate,
-            appIsRunning: appIsRunning, mode: settings.desktopMode, now: now)
+            of: first, session: session, stopTurn: stopTurn, gate: gate, isHealthy: isHealthy,
+            appIsRunning: appIsRunning, settings: settings, now: now)
         if let reason { updatePending(messageId) { $0.withdrawal = $0.withdrawal ?? reason } }
         guard let pending = pendingDelivery(messageId) else { return }
-        let wakes = pending.withdrawal == nil && DesktopQueuePolicy.isDueForWake(pending, now: now)
+        let wakes = DesktopQueuePolicy.isDueForWake(pending, now: now)
+            && DesktopQueuePolicy.mayWake(session: session, stopTurn: stopTurn, gate: gate, isHealthy: isHealthy)
         guard pending.withdrawal != nil || wakes || pending.queuedSubmissionId == nil else { return }
 
         queueLooks[messageId] = now
@@ -1166,9 +1362,10 @@ public final class Engine: ObservableObject {
             do {
                 queue = try await delivery.queueState(threadId: id, clientMessageId: messageId)
             } catch {
-                Self.logger.notice("thread queue not read: \(String(describing: error), privacy: .public)")
+                await queueCallFailed(error, for: pending)
                 return
             }
+            desktopAppMissingSince = nil
             switch queue {
             case let .queued(itemId):
                 updatePending(messageId) { $0.queuedSubmissionId = itemId }
@@ -1202,9 +1399,15 @@ public final class Engine: ObservableObject {
               pending.withdrawal != nil, pending.withdrawnAt == nil, let itemId = pending.queuedSubmissionId else { return }
         queueLooks[messageId] = now
         do {
-            if try await delivery.withdraw(threadId: pending.threadId, queuedSubmissionId: itemId) {
-                updatePending(messageId) { $0.withdrawnAt = now }
-            } else {
+            let removed = try await delivery.withdraw(threadId: pending.threadId, queuedSubmissionId: itemId)
+            desktopAppMissingSince = nil
+            // Quitting may ask while a tick does; one of the two is then told that the item is gone.
+            if removed {
+                updatePending(messageId) {
+                    $0.withdrawnAt = now
+                    $0.leftQueueAt = nil
+                }
+            } else if pendingDelivery(messageId)?.withdrawnAt == nil {
                 // ChatGPT took it, or an earlier removal without an answer worked: the rollout tells.
                 updatePending(messageId) { $0.leftQueueAt = now }
                 if pending.withdrawal == .cancelled {
@@ -1213,8 +1416,26 @@ public final class Engine: ObservableObject {
             }
         } catch {
             // Asked again on a later tick.
-            Self.logger.notice("queued continue not withdrawn: \(String(describing: error), privacy: .public)")
+            await queueCallFailed(error, for: pending)
         }
+    }
+
+    /// A message can't be followed, let alone sent, once ChatGPT is uninstalled: after an hour it is
+    /// forgotten. Any other failure is asked about again for as long as it takes.
+    private func queueCallFailed(_ error: Error, for pending: PendingDelivery) async {
+        Self.logger.notice("thread queue call failed: \(String(describing: error), privacy: .public)")
+        guard case DesktopQueueError.appNotFound = error, await dependencies.environment.desktopApp() == .notInstalled else {
+            desktopAppMissingSince = nil
+            return
+        }
+        let since = desktopAppMissingSince ?? now
+        desktopAppMissingSince = since
+        guard now.timeIntervalSince(since) >= DesktopQueuePolicy.forgetAfterUninstall else { return }
+        state.pendingDeliveries.removeAll { $0.clientMessageId == pending.clientMessageId }
+        saveState()
+        await skip(
+            pending.threadId, Localization.string("diagnostics.desktop.missing", "ChatGPT app is not installed"),
+            target: .desktop(threadId: pending.threadId))
     }
 
     /// The message was removed and no turn of ours has shown up in a later scan: it was not sent. The try
@@ -1224,12 +1445,18 @@ public final class Engine: ObservableObject {
         let id = pending.threadId
         let scannedLater = lastScanAt.map { $0.timeIntervalSince(withdrawnAt) >= DesktopQueuePolicy.withdrawSettle } ?? false
         let isKnown = scannedDesktop.map { $0[id]?.rolloutStatus ?? .read == .read } ?? false
-        guard scannedLater, isKnown || now.timeIntervalSince(withdrawnAt) > Self.confirmWindow else { return }
+        // A turn that has started since may be ours: its client id comes later than its start.
+        let hasStarted = scannedDesktop?[id].map {
+            $0.rolloutStatus == .read && DesktopQueuePolicy.hasMovedOn($0, from: state.settledStops[id])
+        } ?? false
+        guard scannedLater, (isKnown && !hasStarted) || now.timeIntervalSince(withdrawnAt) >= Self.confirmWindow else { return }
         state.pendingDeliveries.removeAll { $0.clientMessageId == pending.clientMessageId }
         if reason.resumesLater { state.settledStops[id] = nil }
         saveState()
         let target = GuardTarget.desktop(threadId: id)
         switch reason {
+        case .notPickedUp where hasStarted:
+            await skip(id, Self.reason(for: .notEligible(.userActed)), target: target)
         case .notPickedUp:
             await skip(id, Localization.string("engine.skip.desktopNotPickedUp", "ChatGPT didn't pick up the message, so it was withdrawn."), target: target)
         case .ownerActed:
@@ -1243,6 +1470,10 @@ public final class Engine: ObservableObject {
             logDesktop(.continueSkipped, id, text: pending.text, detail: Self.reason(for: .notEligible(.paused)))
         case .modeChanged:
             logDesktop(.continueSkipped, id, text: pending.text, detail: Self.reason(for: .notEligible(.autoContinueOff)))
+        case .readOnly:
+            logDesktop(.continueSkipped, id, text: pending.text, detail: Self.reason(for: .notEligible(.readOnly)))
+        case .quit:
+            logDesktop(.continueCancelled, id, text: pending.text, detail: "Limit Guard was quit")
         case .limitClosed:
             logDesktop(.continueSkipped, id, text: pending.text, detail: Self.reason(for: .waitForGate))
         case .appClosed:
@@ -1264,6 +1495,8 @@ public final class Engine: ObservableObject {
             countdown = nil
             await fire(due)
         }
+        await giveUpExpiredDesktopStops()
+        await sendFolderWaits()
         guard snapshot != nil else {
             publishNextAction(earliestWait: nil)
             return
@@ -1299,7 +1532,26 @@ public final class Engine: ObservableObject {
             guard let read = snapshot else { break }
             let text = continueText(for: session)
             let next = ContinueTarget(threadId: id, turnId: turn, text: text)
-            switch ContinuePolicy.decide(inputs(session, read, settings: settings, loop: state.loop[id] ?? LoopRecord(), paused: isPaused)) {
+            let decision = ContinuePolicy.decide(inputs(session, read, settings: settings, loop: state.loop[id] ?? LoopRecord(), paused: isPaused))
+            if session.host == .desktop {
+                switch decision {
+                case .waitUntil, .waitForGate:
+                    rememberAwaited(id, turn: turn)
+                    // Closed again: by the time it opens, the countdown is news.
+                    if isFresh(read), read.ordinaryUsageAllowed == false { countdownTold.remove("\(id)|\(turn)") }
+                case .countdown, .send:
+                    rememberAwaited(id, turn: turn)
+                    if let failed = failedAdds[id], failed.turnId == turn, now < failed.retryAt {
+                        waitsForContinue = true
+                        wantAwake = true
+                        if earliestWait.map({ failed.retryAt < $0.date }) ?? true { earliestWait = (failed.retryAt, next) }
+                        continue
+                    }
+                default:
+                    break
+                }
+            }
+            switch decision {
             case .notEligible:
                 continue
             case let .waitUntil(date):
@@ -1326,7 +1578,9 @@ public final class Engine: ObservableObject {
                 let pid = currentTabs.first { $0.ref == target.tab }?.codexPid
                 countdown = Countdown(
                     threadId: id, turnId: turn, text: text, until: now.addingTimeInterval(TimeInterval(seconds)), target: target, pid: pid)
-                await note(.continueCountdown(threadId: id, seconds: seconds), text: text, target: target)
+                if session.host == .terminal || countdownTold.insert("\(id)|\(turn)").inserted {
+                    await note(.continueCountdown(threadId: id, seconds: seconds), text: text, target: target)
+                }
             case .send:
                 guard countdown == nil else { continue }
                 if session.host == .desktop {
@@ -1451,12 +1705,18 @@ public final class Engine: ObservableObject {
     }
 
     private func runContinueNow(_ threadId: String) async {
+        guard !isTerminating else { return }
         if !bootstrapped { await runBootstrap() }
         settings = dependencies.settings()
         await scanSessions()
         await readLimits()
         await trackSessions()
         publishDesktopThreads()
+        await continueByHand(threadId)
+    }
+
+    /// The rest of "Continue now", on a scan and a limits read of now.
+    private func continueByHand(_ threadId: String) async {
         guard let session = sessions.first(where: { $0.threadId == threadId }),
               case let .usageLimit(_, turn) = session.lastStop, !session.userActivityAfterStop,
               let read = snapshot
@@ -1505,6 +1765,13 @@ public final class Engine: ObservableObject {
             return
         }
         if countdown?.threadId == threadId { countdown = nil }
+        if desktop != nil, folderUse(besides: session) != .free {
+            folderWaits[threadId] = turn
+            logDesktop(.continueScheduled, threadId, detail: "waits for another session in the same folder")
+            if nextContinue?.threadId == threadId { publishNextAction(earliestWait: nil) }
+            publishDesktopThreads()
+            return
+        }
         let text = reuse?.text ?? continueText(for: session)
         if desktop != nil {
             await sendToDesktop(threadId, turn: turn, text: text, reuse: reuse, isManual: true)
@@ -1518,12 +1785,13 @@ public final class Engine: ObservableObject {
     /// Writes down what is about to be sent and settles the stop. Nil, and nothing may be sent, when the
     /// state can't be saved first (D24).
     private func store(
-        _ threadId: String, turn: String, text: String, target: GuardTarget?, reuse: PendingDelivery?
+        _ threadId: String, turn: String, text: String, target: GuardTarget?, reuse: PendingDelivery?, isManual: Bool = false
     ) async -> PendingDelivery? {
         // "Send again" keeps the client message id and starts over with everything else.
-        let pending = PendingDelivery(
+        var pending = PendingDelivery(
             threadId: threadId, clientMessageId: reuse?.clientMessageId ?? UUID(), text: reuse?.text ?? text, sentAt: now,
             host: target.map { $0.tab == nil } == true ? .desktop : nil)
+        if isManual { pending.isManual = true }
         var next = state
         next.pendingDeliveries.removeAll { $0.clientMessageId == pending.clientMessageId }
         next.pendingDeliveries.append(pending)
@@ -1548,6 +1816,9 @@ public final class Engine: ObservableObject {
         loop.consecutive += 1
         loop.lastSentAt = pending.sentAt
         state.loop[pending.threadId] = loop
+        failedAdds[pending.threadId] = nil
+        // Should this message be taken back and the stop continued again, that is another countdown.
+        countdownTold = countdownTold.filter { !$0.hasPrefix("\(pending.threadId)|") }
         sentSinceRead = true
         saveState()
     }
@@ -1676,5 +1947,18 @@ public final class Engine: ObservableObject {
 
     private func saveState() {
         _ = save(state)
+    }
+}
+
+/// Resumes a continuation with whichever answer comes first.
+@MainActor
+private final class FirstAnswer {
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+
+    func give(_ answer: Bool) {
+        continuation?.resume(returning: answer)
+        continuation = nil
     }
 }

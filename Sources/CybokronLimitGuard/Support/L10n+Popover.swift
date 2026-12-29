@@ -167,6 +167,12 @@ extension L10n {
             static var appClosed: String {
                 tr("popover.desktop.appClosed", "ChatGPT is closed. Continues after you open it.")
             }
+            static var queued: String {
+                tr("notify.desktopQueued.body", "Waiting for ChatGPT to start the continue message.")
+            }
+            static var waitingForFolder: String {
+                tr("popover.desktop.waitingForFolder", "Continues once the other session in this folder is done.")
+            }
             static var manualOnly: String { tr("popover.desktop.manualOnly", "Continue this chat by hand.") }
             static var notifyOnly: String { tr("popover.desktop.notifyOnly", "You'll be told when the limit is back.") }
         }

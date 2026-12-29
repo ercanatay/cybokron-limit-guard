@@ -125,6 +125,8 @@ public enum ContinueStatus: Equatable, Sendable {
     case unconfirmed
     /// This stop is never continued on its own again (cancelled, skipped, stopped by the loop guard).
     case settled
+    /// "Continue now" waits until another session in the chat's folder is done.
+    case waitingForFolder
 }
 
 /// A Terminal tab running Codex, as the popover lists it.

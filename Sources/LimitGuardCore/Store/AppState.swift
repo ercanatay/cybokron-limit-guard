@@ -64,12 +64,16 @@ public enum WithdrawReason: String, Codable, Sendable, CaseIterable {
     case queueBusy
     case cancelled
     case paused
-    /// Desktop chats are no longer continued automatically.
+    /// Desktop chats, or any sessions, are no longer continued automatically.
     case modeChanged
+    /// Codex changed how it reports usage, so the gate can't be trusted.
+    case readOnly
     /// The limit was reached again.
     case limitClosed
     /// ChatGPT was closed (D39).
     case appClosed
+    /// Limit Guard was quit, so nobody would take the message back in time.
+    case quit
 
     /// An unknown value must not make the whole state file unusable.
     public init(from decoder: Decoder) throws {
@@ -80,8 +84,8 @@ public enum WithdrawReason: String, Codable, Sendable, CaseIterable {
     /// The stop is continued again once what stood in the way is over; after the others it is left alone.
     var resumesLater: Bool {
         switch self {
-        case .paused, .limitClosed, .appClosed: return true
-        case .notPickedUp, .ownerActed, .queueBusy, .cancelled, .modeChanged: return false
+        case .paused, .limitClosed, .appClosed, .readOnly: return true
+        case .notPickedUp, .ownerActed, .queueBusy, .cancelled, .modeChanged, .quit: return false
         }
     }
 }
@@ -93,6 +97,9 @@ public struct PendingDelivery: Codable, Equatable {
     public var sentAt: Date
     /// Nil means a Terminal session. Everything below is only used for a ChatGPT desktop chat.
     public var host: SessionHost?
+    /// Sent with "Continue now" or "Send again", so turning auto-continue off doesn't take it back. Nil
+    /// means no.
+    public var isManual: Bool?
     /// The queue item; nil while it isn't known whether the message reached the queue.
     public var queuedSubmissionId: String?
     /// When the wake link was opened, which happens at most once.
@@ -167,6 +174,9 @@ public struct AppState: Codable, Equatable {
     public var desktopReadyNotified: [String: String] = [:]
     /// The same for "ChatGPT is closed".
     public var desktopClosedNotified: [String: String] = [:]
+    /// Keyed by thread id: the turn id of a desktop stop that was waiting to be continued automatically, so
+    /// that the owner is told when it gets too old for that.
+    public var desktopAwaited: [String: String] = [:]
     /// Pause (automatic continues and spends) survives a relaunch.
     public var paused = false
 
@@ -187,6 +197,7 @@ public struct AppState: Codable, Equatable {
         untickedDesktopThreads = try c.decodeIfPresent(Set<String>.self, forKey: .untickedDesktopThreads) ?? []
         desktopReadyNotified = try c.decodeIfPresent([String: String].self, forKey: .desktopReadyNotified) ?? [:]
         desktopClosedNotified = try c.decodeIfPresent([String: String].self, forKey: .desktopClosedNotified) ?? [:]
+        desktopAwaited = try c.decodeIfPresent([String: String].self, forKey: .desktopAwaited) ?? [:]
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
     }
 }

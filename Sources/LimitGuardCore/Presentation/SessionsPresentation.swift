@@ -57,7 +57,7 @@ public enum SessionsPresentation {
                 case .confirming, .queued: state = .confirming
                 case .unconfirmed: state = .unconfirmed
                 case .settled: state = entry.isGuarded ? .settled : .waitingNotGuarded
-                case nil: state = entry.isGuarded ? .waitingGuarded : .waitingNotGuarded
+                case nil, .waitingForFolder: state = entry.isGuarded ? .waitingGuarded : .waitingNotGuarded
                 }
             } else if let cwd = tab.cwd {
                 state = unclaimedFolders.contains(TabMatcher.normalize(cwd)) ? .ambiguous : .idle

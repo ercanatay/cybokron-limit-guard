@@ -9,6 +9,8 @@ public struct DesktopChatRow: Equatable, Sendable, Identifiable {
         case waitingGuarded
         /// The continue waits in the chat's queue, from where it can still be taken back.
         case queued
+        /// "Continue now" waits until another session in the chat's folder is done.
+        case waitingForFolder
         /// The continue left the queue; its turn has not shown up yet.
         case confirming
         /// The continue was not confirmed in time and is never resent on its own: "Send again".
@@ -51,6 +53,7 @@ public enum DesktopChatsPresentation {
             case .waiting:
                 switch thread.continueStatus {
                 case .queued: state = .queued
+                case .waitingForFolder: state = .waitingForFolder
                 case .confirming: state = .confirming
                 case .unconfirmed: state = .unconfirmed
                 case .settled: state = thread.isGuarded ? .settled : .waitingNotGuarded
@@ -106,6 +109,8 @@ public enum DesktopChatsPresentation {
         /// The owner has to continue it.
         case manualOnly
         case waitingNotGuarded
+        case queued
+        case waitingForFolder
         case confirming
         case unconfirmed
         case settled
@@ -121,7 +126,9 @@ public enum DesktopChatsPresentation {
         case .idle: return .none
         case .manualOnly: return .manualOnly
         case .waitingNotGuarded: return .waitingNotGuarded
-        case .queued, .confirming: return .confirming
+        case .queued: return .queued
+        case .waitingForFolder: return .waitingForFolder
+        case .confirming: return .confirming
         case .unconfirmed: return .unconfirmed
         case .settled: return .settled
         case .waitingGuarded:
@@ -143,7 +150,7 @@ public enum DesktopChatsPresentation {
         case continueNow
         /// The same message again.
         case sendAgain
-        /// Takes the message back out of the queue.
+        /// Takes the message back out of the queue, or the request for it back.
         case cancel
     }
 
@@ -152,13 +159,13 @@ public enum DesktopChatsPresentation {
     public static func action(
         state: DesktopChatRow.State, mode: DesktopContinueMode, isSupported: Bool?, limitIsBack: Bool
     ) -> Action? {
-        if state == .queued { return .cancel }
+        if state == .queued || state == .waitingForFolder { return .cancel }
         guard sends(mode: mode, isSupported: isSupported) else { return nil }
         switch state {
         case .waitingNotGuarded, .settled: return .continueNow
         case .waitingGuarded: return limitIsBack ? .continueNow : nil
         case .unconfirmed: return .sendAgain
-        case .idle, .queued, .confirming, .manualOnly: return nil
+        case .idle, .queued, .waitingForFolder, .confirming, .manualOnly: return nil
         }
     }
 

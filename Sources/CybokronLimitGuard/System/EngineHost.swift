@@ -123,6 +123,15 @@ final class EngineHost {
         }
     }
 
+    /// Quitting has to wait for `prepareForTermination`.
+    var hasQueuedMessages: Bool { engine?.hasQueuedMessages ?? false }
+
+    /// Takes queued messages back before the app quits (see `Engine.prepareForTermination`).
+    func prepareForTermination(timeout: Duration) async {
+        guard let engine, await !engine.prepareForTermination(timeout: timeout) else { return }
+        Self.logger.notice("quitting while a message may still be queued in ChatGPT; the next launch withdraws it")
+    }
+
     func stop() {
         wakeTask?.cancel()
         engine?.stop()

@@ -31,11 +31,11 @@ struct DesktopChatsPresentationTests {
 
     /// Where the continue stands counts before the tick, except that an unticked chat is never "settled".
     @Test func rowStatesFollowTheContinue() {
-        let statuses: [ContinueStatus] = [.queued, .confirming, .unconfirmed, .settled]
+        let statuses: [ContinueStatus] = [.queued, .waitingForFolder, .confirming, .unconfirmed, .settled]
         #expect(P.rows(threads: statuses.map { thread("a", guarded: true, .waiting, $0) }).map(\.state)
-            == [.queued, .confirming, .unconfirmed, .settled])
+            == [.queued, .waitingForFolder, .confirming, .unconfirmed, .settled])
         #expect(P.rows(threads: statuses.map { thread("a", .waiting, $0) }).map(\.state)
-            == [.queued, .confirming, .unconfirmed, .waitingNotGuarded])
+            == [.queued, .waitingForFolder, .confirming, .unconfirmed, .waitingNotGuarded])
         // Once the chat goes on, the row says nothing about it.
         #expect(P.rows(threads: [thread("a", guarded: true, .idle, .confirming)]).map(\.state) == [.idle])
     }
@@ -113,7 +113,9 @@ struct DesktopChatsPresentationTests {
             #expect(P.action(state: state, mode: mode, isSupported: supported, limitIsBack: true) == nil)
         }
         // What is still in the queue can be taken back all the same.
-        #expect(P.action(state: .queued, mode: mode, isSupported: supported, limitIsBack: true) == .cancel)
+        for state in [DesktopChatRow.State.queued, .waitingForFolder] {
+            #expect(P.action(state: state, mode: mode, isSupported: supported, limitIsBack: true) == .cancel)
+        }
     }
 
     @Test func buttonFollowsTheState() {
@@ -130,7 +132,8 @@ struct DesktopChatsPresentationTests {
 
     @Test func continueNotesAreTheSameInEveryMode() {
         for mode in [DesktopContinueMode.automatic, .notifyOnly] {
-            #expect(note(.queued, mode) == .confirming)
+            #expect(note(.queued, mode) == .queued)
+            #expect(note(.waitingForFolder, mode) == .waitingForFolder)
             #expect(note(.confirming, mode) == .confirming)
             #expect(note(.unconfirmed, mode) == .unconfirmed)
             #expect(note(.settled, mode) == .settled)

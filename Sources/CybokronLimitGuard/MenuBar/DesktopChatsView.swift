@@ -146,7 +146,7 @@ struct DesktopChatRowView: View {
         switch row.state {
         case .idle: row.isGuarded ? (L10n.Popover.Sessions.pillGuarded, .green) : nil
         case .waitingGuarded: (L10n.Popover.Sessions.pillGuarded, .green)
-        case .waitingNotGuarded, .settled: (L10n.Popover.Sessions.pillWaiting, .orange)
+        case .waitingNotGuarded, .settled, .waitingForFolder: (L10n.Popover.Sessions.pillWaiting, .orange)
         case .queued, .confirming: (L10n.Popover.Sessions.pillSending, .gray)
         case .unconfirmed: (L10n.Popover.Sessions.pillNotSent, .orange)
         case .manualOnly: nil
@@ -166,6 +166,8 @@ struct DesktopChatRowView: View {
         case .notifyOnly: L10n.Popover.Desktop.notifyOnly
         case .manualOnly: L10n.Popover.Desktop.manualOnly
         case .waitingNotGuarded: L10n.Popover.Sessions.waitingNotGuarded
+        case .queued: L10n.Popover.Desktop.queued
+        case .waitingForFolder: L10n.Popover.Desktop.waitingForFolder
         case .confirming: L10n.Popover.Sessions.confirming
         case .unconfirmed: L10n.Popover.Sessions.unconfirmed
         case .settled: L10n.Popover.Sessions.settled
