@@ -114,6 +114,8 @@ public final class Engine: ObservableObject {
     /// A spend ended with an unknown result: no automatic spend until relaunch.
     private var autoSpendBlocked = false
     private var lastGate: Bool?
+    /// The limit came back and the owner was not told yet.
+    private var limitIsBackUntold = false
     private var readOnlyReason: String?
     private var lastReadAttemptAt: Date?
     private var nextLimitsReadAt = Date.distantPast
@@ -413,8 +415,9 @@ public final class Engine: ObservableObject {
                 }
             }
             if case .full = readHealth, let gate = read.ordinaryUsageAllowed {
-                if lastGate == false, gate { await note(.limitIsBack) }
+                if !gate { limitIsBackUntold = false } else if lastGate == false { limitIsBackUntold = true }
                 lastGate = gate
+                await noteLimitIsBack()
             }
             recordHistory(read)
         } catch {
@@ -422,6 +425,19 @@ public final class Engine: ObservableObject {
             readError = AppServerDelivery.describe(error)
             readFailure = LimitsReadFailure.classify(error)
         }
+    }
+
+    /// Held back while a guarded desktop chat is about to say the same (`runDesktop`), which may be on a
+    /// later tick than the read. Should that chat stop waiting before then, the next read tells it here.
+    private func noteLimitIsBack() async {
+        guard limitIsBackUntold else { return }
+        let desktopTells = waitingSessions().contains { session in
+            guard session.host == .desktop, case let .usageLimit(_, turn) = session.lastStop else { return false }
+            return state.desktopReadyNotified[session.threadId] != turn
+        }
+        guard !desktopTells else { return }
+        limitIsBackUntold = false
+        await note(.limitIsBack)
     }
 
     private func recordHistory(_ read: AccountSnapshot) {
@@ -776,6 +792,7 @@ public final class Engine: ObservableObject {
         if health == .full, isFresh(read), read.ordinaryUsageAllowed == true {
             state.desktopReadyNotified[id] = turn
             saveState()
+            limitIsBackUntold = false
             await note(.desktopReady(threadId: id), target: .desktop(threadId: id))
             return
         }
