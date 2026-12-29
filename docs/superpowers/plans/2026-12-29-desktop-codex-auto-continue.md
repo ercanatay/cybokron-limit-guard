@@ -386,48 +386,49 @@ Testlerde gerçek Codex süreci çalışmaz; `FakeAppServer`, sahte saat ve saht
 
 ### M1: Görme, seçme, haber verme (spike sonucundan bağımsız)
 
-- [ ] **T1 İndeks ve tarama** (M, standart): `ThreadIndex.swift`, `SessionScanner.swift`, `SessionState.swift`, `RolloutReader.swift`
+- [x] **T1 İndeks ve tarama** (M, standart): `ThreadIndex.swift`, `SessionScanner.swift`, `SessionState.swift`, `RolloutReader.swift`
   - *Kabul:* Masaüstü sohbetleri `host == .desktop` gelir; Terminal sonuçları birebir aynı; DB hatası "boş liste"den ayrılır.
   - *Testler:* `desktopOriginatorsAreScannedAsDesktop`, `nullOriginatorFallsBackToSessionMeta`, `missingNameColumnStillScansTerminal`,
     `desktopSubagentAndArchivedAreExcluded`, `firstMessageTitleIsNeverUsedAsName`, `compressedRolloutIsReportedNotDropped`, `unchangedRolloutIsNotReadAgain`
-- [ ] **T2 Durum ve ayarlar** (S, hafif): `AppState.swift`, `Settings.swift`, `SettingsLimits.swift`
+- [x] **T2 Durum ve ayarlar** (S, hafif): `AppState.swift`, `Settings.swift`, `SettingsLimits.swift`
   - *Testler:* `stateFromV011DecodesWithoutDesktopFields`, `unknownDesktopModeDecodesToOff`, `desktopGuardsSurviveRoundTrip`, `newChatGuardingIsOffByDefault`
-- [ ] **T3 Engine: hedef soyutlaması ve seçim** (L, ağır): `Engine.swift`, `EngineTypes.swift`, `Delivery.swift`
+- [x] **T3 Engine: hedef soyutlaması ve seçim** (L, ağır): `Engine.swift`, `EngineTypes.swift`, `Delivery.swift`
   - Önce davranış değiştirmeden `TabRef` → `GuardTarget`, ayrı commit. Sonra masaüstü seçimi, budama, bildirim.
   - *Kabul:* Mevcut `EngineTests` **değişmeden** geçer. §4.4 tablosundaki her tüketici için bir test vardır.
   - *Testler:* `desktopThreadIsNotGuardedByDefault`, `desktopGuardSurvivesRelaunch`, `failedIndexReadPrunesNoGuards`, `archivedThreadDropsGuard`,
     `autoGuardOnlyCoversThreadsCreatedAfterEnabling`, `untickBeatsAutoGuard`, `desktopActivityNeverTriggersAutoSpend`,
     `unguardedDesktopStopSendsNoNotification`, `notifyOnlyModeNeverDelivers`, `limitBackNotifiesGuardedDesktopOnce`
-- [ ] **T4 Sunum ve arayüz** (M, standart): `SessionsPresentation.swift`, `PopoverStatus.swift`, `GuardedTabsView.swift`, yeni `DesktopChatsView.swift`, `ContinueSettingsView.swift`
+- [x] **T4 Sunum ve arayüz** (M, standart): `SessionsPresentation.swift`, `PopoverStatus.swift`, `GuardedTabsView.swift`, yeni `DesktopChatsView.swift`, `ContinueSettingsView.swift`
   - *Kabul:* Uzun ad, boş liste, açık/koyu görünüm ve VoiceOver etiketleri tamam.
   - *Testler:* `desktopRowStates`, `popoverShowsGuardedWaitingAndRecentOnly`, `statusCountsDesktopGuards`, `offModeHidesSection`
-- [ ] **T5 Sistem bağları** (S, standart): `AppEngineEnvironment.swift`, `EngineHost.swift`, `Notifier.swift`
+- [x] **T5 Sistem bağları** (S, standart): `AppEngineEnvironment.swift`, `EngineHost.swift`, `Notifier.swift`
   - ChatGPT durumu, `codex://threads/<id>` ile açma, "Sohbeti aç" bildirim eylemi, `onSendAgain`'e masaüstü. Yalnız geçerli UUID bağlantıya girer.
-- [ ] **T6 Metinler** (S, mini + `haiku-headless`): `L10n+*.swift`, iki `Localizable.strings`
+- [x] **T6 Metinler** (S, mini + `haiku-headless`): `L10n+*.swift`, iki `Localizable.strings`
   - *Kabul:* `LocalizationTests` geçer; en/tr anahtar kümeleri eşit; Türkçe gözden geçirildi.
 
 ### M2: Kuyrukla otomatik devam (A veya A′ kararıyla)
 
-- [ ] **T7 İstemci yeteneği** (S, hafif): `AppServerClient.swift`
+- [x] **T7 İstemci yeteneği** (S, hafif): `AppServerClient.swift`
   - *Testler:* `defaultHandshakeIsUnchanged`, `experimentalHandshakeSendsCapability`
-- [ ] **T8 `DesktopQueueDelivery`** (M, ağır): yeni `Delivery/DesktopQueueDelivery.swift`
+- [x] **T8 `DesktopQueueDelivery`** (M, ağır): yeni `Delivery/DesktopQueueDelivery.swift`
   - *Testler (`FakeAppServer`):* `addSendsExactlyThreeKeys`, `nonEmptyQueueRefusesToAdd`, `addTimeoutNeverAddsTwice`,
     `methodNotFoundReportsUnsupported`, `withdrawReturnsServerAnswer`, `neverCallsTurnStartOrResume`
-- [ ] **T9 Engine: masaüstü teslimatı** (L, ağır): §4.5–4.7
+- [x] **T9 Engine: masaüstü teslimatı** (L, ağır): §4.5–4.7
   - *Testler:* `closedGateNeverEnqueues`, `staleGateReadNeverEnqueues`, `confirmedByClientId`, `wakesOnceAfterTwentySeconds`,
     `withdrawsAfterTwoMinutes`, `withdrawRaceCountsAsSentWhenClientIdAppears`, `ownerActivityWithdrawsQueuedItem`,
     `relaunchWithdrawsLeftoverItem`, `cancelWhileQueuedWithdraws`, `chatGPTClosedWaitsWithoutCountdown`,
     `missingFolderSendsNothing`, `sameFolderChatsContinueOneAtATime`, `loopGuardAppliesToDesktop`, `pauseStopsDesktopContinue`,
     `continueNowOnUnguardedDesktopStillNeedsGate`, `desktopWorksWithDaemonDown`
-- [ ] **T10 Tanılama** (S, hafif): `DiagnosticsCore.swift`, `Diagnostics.swift`
+- [x] **T10 Tanılama** (S, hafif): `DiagnosticsCore.swift`, `Diagnostics.swift`
   - ChatGPT kurulu/çalışıyor, sürüm, kuyruk desteği. Sohbet adı veya yolu rapora girmez.
-- [ ] **T11 Bağımsız inceleme** (M, ağır; kodu yazmayan ajan): çift gönderim, kapı atlama, unutulan kuyruk öğesi ve Terminal gerilemesi.
+- [x] **T11 Bağımsız inceleme** (M, ağır; kodu yazmayan ajan): çift gönderim, kapı atlama, unutulan kuyruk öğesi ve Terminal gerilemesi.
 
 ### M3: Yayın
 
 - [ ] **T12 S10 ve kabul** (S, sahibiyle): Gerçek limitte uçtan uca. **Yayın kapısı.**
-- [ ] **T13 Belgeler** (S, hafif): §7 ve ekran görüntüsü örnekleri (`ScreenshotFixture.swift`, kurmaca adlar).
+- [x] **T13 Belgeler** (S, hafif): §7 ve ekran görüntüsü örnekleri (`ScreenshotFixture.swift`, kurmaca adlar).
 - [ ] **T14 Sürüm** (S, mini): v0.2.0; commit, etiket ve yayın sahibinin onayıyla.
+  - Not: sürüm numaraları hazır (0.2.0, build 200, commit `5f15d06`); etiket, push ve yayın yalnız sahibinin onayıyla yapılacak. Kutu bu yüzden işaretsiz.
 
 **Sıra:** T1 ve T2 paralel → T3 → T4, T5, T6 paralel. T7 → T8 → T9 → T10 → T11. T7 ve T8, karar kapısından sonra M1 ile paralel yürüyebilir.
 

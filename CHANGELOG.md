@@ -35,7 +35,7 @@ any ChatGPT or Codex update.
 ### Known limitations
 
 - The queue API is experimental; if ChatGPT does not support it, you are only notified. Still to be
-  verified before release: a second background wake-up run and a real usage limit.
+  verified before release: a real usage limit.
 - A chat whose message was withdrawn by quitting, updating or restarting does not continue by
   itself; continue it by hand.
 - Before going back to v0.1.1, quit the app normally; otherwise a queued message is no longer
