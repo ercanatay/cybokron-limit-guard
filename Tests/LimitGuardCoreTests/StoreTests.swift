@@ -274,7 +274,7 @@ struct DesktopStoreTests {
         let old = #"{"schemaVersion":1,"pendingDeliveries":[{"threadId":"t1","clientMessageId":"019B6A52-3C1E-7D40-9F2A-5B8C7E61D034","text":"go","sentAt":"2026-12-29T10:00:00Z"}]}"#
         try withStore(AppState.self, json: old) { store in
             let pending = try #require(try store.load()?.pendingDeliveries.first)
-            #expect(pending.host == nil && pending.queuedSubmissionId == nil)
+            #expect(pending.host == nil && !pending.isDesktop && !pending.mayBeQueued)
         }
     }
 

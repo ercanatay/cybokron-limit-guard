@@ -12,8 +12,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private static let countdownIdentifier = "limitguard.countdown"
     private nonisolated static let threadIdKey = "threadId"
 
-    /// Called when the owner presses "Cancel" on the countdown notification.
-    var onCancelCountdown: (() -> Void)?
+    /// Called with the thread id when the owner presses "Cancel" on the countdown notification.
+    var onCancelCountdown: ((String) -> Void)?
     /// Called with the thread id when the owner presses "Send again" on an unconfirmed continue (D24).
     var onSendAgain: ((String) -> Void)?
     /// Called with the thread id when the owner presses "Open chat" on a waiting ChatGPT desktop chat.
@@ -142,7 +142,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let threadId = response.notification.request.content.userInfo[Self.threadIdKey] as? String
         await MainActor.run {
             switch action {
-            case .cancelCountdown: onCancelCountdown?()
+            case .cancelCountdown: if let threadId { onCancelCountdown?(threadId) }
             case .sendAgain: if let threadId { onSendAgain?(threadId) }
             case .openChat: if let threadId { onOpenChat?(threadId) }
             }

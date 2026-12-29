@@ -354,6 +354,10 @@
 "engine.skip.limitNotBack" = "Codex limitin hâlâ dolu olduğunu bildiriyor.";
 "engine.skip.loopGuard" = "En fazla deneme sayısına ulaşıldığı için durduruldu.";
 "engine.skip.runaway" = "Durduruldu: son devam ettirilen turların her biri bir dakika içinde bitti.";
+"engine.skip.desktopQueueBusy" = "Bu sohbette zaten sıraya alınmış mesajlar var, bu yüzden hiçbir şey gönderilmedi.";
+"engine.skip.desktopNotPickedUp" = "ChatGPT mesajı almadı, bu yüzden geri çekildi.";
+"engine.skip.desktopFolderMissing" = "Sohbetin proje klasörü artık mevcut değil.";
+"engine.skip.desktopUnsupported" = "Bu ChatGPT sürümü otomatik olarak devam ettirilemez.";
 "engine.cancel.tooLate" = "İptal etmek için çok geç: devam mesajı zaten gönderildi.";
 
 /* Bildirimler ve motor durumu (görev 11b) */
