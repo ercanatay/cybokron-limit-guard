@@ -478,6 +478,7 @@
 "popover.sessions.confirming" = "Devam mesajı gönderildi. Codex'in onaylaması bekleniyor.";
 "popover.sessions.unconfirmed" = "Codex devam mesajını onaylamadı. Kendiliğinden yeniden gönderilmez.";
 "popover.desktop.notifyOnly" = "Limit yeniden açıldığında size bildirilir.";
+"popover.desktop.waitingForFolder" = "Diğer oturum bu klasörde bitince devam edecek.";
 "popover.desktop.manualOnly" = "Bu sohbete elle devam edin.";
 "popover.desktop.appClosed" = "ChatGPT kapalı. Uygulamayı açtığınızda devam eder.";
 "notify.desktopQueued.body" = "ChatGPT'nin devam mesajını başlatması bekleniyor.";
