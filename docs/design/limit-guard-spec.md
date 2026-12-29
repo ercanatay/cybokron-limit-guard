@@ -443,10 +443,15 @@ failed limits read counts as a closed gate. The pending delivery is saved, then 
   a guarded Terminal session that is about to be continued there, or a message that may still be in a
   queue. Terminal sessions never wait for a chat.
 - Turning auto-continue off takes back what was sent automatically, not what "Continue now" sent. Read-only
-  mode takes back both. A cancel or an untick is final, also during a withdrawal that would resume.
+  mode takes back both. A cancel or an untick is final, also during a withdrawal that would resume. A
+  cancelled "Continue now" that waits for its folder settles the stop, so nothing continues it on its own;
+  turning desktop chats off drops such requests.
+- The countdown is told again unless it starts over within 2 minutes of the last one, and after 10 minutes in
+  any case. No countdown starts while the last limits read failed.
 - An add that failed and changed nothing is tried again after 30 s and 120 s, then given up.
 - Quitting withdraws first, for at most 3 s, and does not continue that stop again. A killed app can't; its
-  next launch does.
+  next launch does. From the first moment of quitting a running tick sends and spends nothing, in a Terminal
+  neither.
 - A stop that was to be continued and got too old is said once and settled.
 - With ChatGPT uninstalled for an hour, its queue is forgotten.
 - A downgrade to a version without desktop delivery (v0.1.1) ignores a message that is still queued: quit
