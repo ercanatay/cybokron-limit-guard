@@ -67,7 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showChart: { [weak self] in self?.chartWindow.show() },
                 showAbout: { [weak self] in self?.aboutWindow.show() },
                 showDesktopChats: { [weak self] in self?.showDesktopChats() },
-                resetSettings: { SettingsReset.run(store: store) }
+                resetSettings: { SettingsReset.run(store: store) },
+                openDesktopChat: { [weak self] in self?.engineHost.openDesktopChat(threadId: $0) }
             ),
             notifier: engineHost.notifier,
             loadSettings: { (try? store.load()?.clamped()) ?? Settings() },
