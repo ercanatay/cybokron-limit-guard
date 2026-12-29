@@ -109,6 +109,13 @@ public final class Engine: ObservableObject {
         var retryAt: Date
     }
 
+    private struct ToldCountdown {
+        var turnId: String
+        var toldAt: Date
+        /// When the latest one ended, told or not.
+        var until: Date
+    }
+
     private enum FolderUse {
         case free
         /// Another session works in the folder, or is about to.
@@ -157,9 +164,9 @@ public final class Engine: ObservableObject {
     private var queueLooks: [UUID: Date] = [:]
     /// Adds to a chat's queue that failed and changed nothing, by thread id. Forgotten on relaunch.
     private var failedAdds: [String: FailedAdd] = [:]
-    /// Desktop stops (thread|turn) whose countdown the owner was told about. A failed limits read starts it
-    /// over without telling again.
-    private var countdownTold: Set<String> = []
+    /// The countdowns of desktop chats the owner was told about, by thread id. One that starts over right
+    /// away, as after a failed limits read, isn't told again. Dropped by whatever ends a countdown for longer.
+    private var countdownTold: [String: ToldCountdown] = [:]
     /// "Continue now" for a desktop chat whose folder another session is using: thread id → turn id.
     /// Forgotten on relaunch.
     private var folderWaits: [String: String] = [:]
@@ -243,17 +250,24 @@ public final class Engine: ObservableObject {
         state.pendingDeliveries.contains { $0.mayBeQueued && $0.withdrawnAt == nil }
     }
 
-    /// Stops for good and takes back what waits in the desktop chats' queues: with the app gone nobody would
-    /// withdraw it, and ChatGPT could send it days later without a look at the limits. Returns within
-    /// `timeout`; false when something may still be queued. The wish to take it back is saved first, so the
-    /// next launch finishes the job. A stop whose message is taken back for this isn't continued again.
-    @discardableResult
-    public func prepareForTermination(timeout: Duration) async -> Bool {
+    /// Nothing is sent or spent from here on, by a tick that is still running neither, and the wish to take
+    /// back what waits in the desktop chats' queues is saved: whatever happens next, the next launch knows.
+    /// There is no way back.
+    public func beginTermination() {
         isTerminating = true
         stop()
         for pending in state.pendingDeliveries where pending.canBeWithdrawn {
             requestWithdrawal(pending.clientMessageId, .quit)
         }
+    }
+
+    /// Stops for good and takes back what waits in the desktop chats' queues: with the app gone nobody would
+    /// withdraw it, and ChatGPT could send it days later without a look at the limits. Returns within
+    /// `timeout`; false when something may still be queued, which the next launch then takes back. A stop whose
+    /// message is taken back for this isn't continued again.
+    @discardableResult
+    public func prepareForTermination(timeout: Duration) async -> Bool {
+        beginTermination()
         guard hasQueuedMessages else { return true }
         return await withCheckedContinuation { continuation in
             let answer = FirstAnswer(continuation)
@@ -317,6 +331,7 @@ public final class Engine: ObservableObject {
         countdown = nil
         nextContinue = nil
         nextAction = nil
+        folderWaits[target.threadId] = nil
         state.settledStops[target.threadId] = target.turnId
         saveState()
         publishTabs()
@@ -328,11 +343,7 @@ public final class Engine: ObservableObject {
     /// Cancels the continue of one session, wherever it stands: scheduled, counting down or still in a
     /// ChatGPT desktop chat's queue. Never touches another session's.
     public func cancelContinue(threadId: String) {
-        if folderWaits.removeValue(forKey: threadId) != nil {
-            logDesktop(.continueCancelled, threadId)
-            publishDesktopThreads()
-            return
-        }
+        endFolderWait(threadId)
         if nextContinue?.threadId == threadId {
             cancelNextAction()
         } else if let pending = state.pendingDeliveries.first(where: { $0.threadId == threadId && $0.canBeCancelled }) {
@@ -340,6 +351,20 @@ public final class Engine: ObservableObject {
         } else if sendingThread == threadId, pendingWithdrawal(of: threadId) == nil {
             noteTooLateToCancel(threadId, target: nil)
         }
+    }
+
+    /// The owner takes a waiting "Continue now" back. That is about the stop, so it isn't continued on its own
+    /// either.
+    private func endFolderWait(_ threadId: String) {
+        guard let turn = folderWaits.removeValue(forKey: threadId) else { return }
+        state.settledStops[threadId] = turn
+        saveState()
+        // Otherwise the cancel of what else is under way for the stop gets logged.
+        if nextContinue?.threadId != threadId,
+           !state.pendingDeliveries.contains(where: { $0.threadId == threadId && $0.canBeCancelled }) {
+            logDesktop(.continueCancelled, threadId)
+        }
+        publishDesktopThreads()
     }
 
     /// The manual "Use Reset" button (spec §8.2): no marker, same ledger and executor, limits re-read after.
@@ -386,7 +411,8 @@ public final class Engine: ObservableObject {
         } else {
             state.untickedDesktopThreads.insert(threadId)
             // Unticking also takes back what is on its way.
-            folderWaits[threadId] = nil
+            endFolderWait(threadId)
+            countdownTold[threadId] = nil
             if nextContinue?.threadId == threadId || countdown?.threadId == threadId {
                 countdown = nil
                 nextContinue = nil
@@ -411,7 +437,7 @@ public final class Engine: ObservableObject {
             nextContinue = nil
             nextAction = nil
             folderWaits = [:]
-            countdownTold = []
+            countdownTold = [:]
             for pending in state.pendingDeliveries where pending.canBeWithdrawn {
                 requestWithdrawal(pending.clientMessageId, .paused)
             }
@@ -481,6 +507,7 @@ public final class Engine: ObservableObject {
         guard !isTerminating else { return }
         if !bootstrapped { await runBootstrap() }
         settings = dependencies.settings()
+        dropDesktopRequestsWhileOff()
         await scanSessions()
         let countdownDue = countdown.map { now >= $0.until } ?? false
         // A countdown about to fire always gets a fresh read (spec §7.2 step 4); a stop seen for the
@@ -496,6 +523,17 @@ public final class Engine: ObservableObject {
         publishDesktopThreads()
         await updateKeepAwake()
         scheduleNextRead()
+    }
+
+    /// Nothing that was asked for before survives turning desktop chats off, and a countdown after turning
+    /// them, or auto-continue, on again is a new one.
+    private func dropDesktopRequestsWhileOff() {
+        if !continuesDesktop { countdownTold = [:] }
+        guard settings.desktopMode != .automatic, !folderWaits.isEmpty else { return }
+        for id in folderWaits.keys {
+            logDesktop(.continueSkipped, id, detail: Self.reason(for: .notEligible(.autoContinueOff)))
+        }
+        folderWaits = [:]
     }
 
     /// While desktop chats are off they are not even read, unless a message of ours to one is still to be
@@ -654,7 +692,10 @@ public final class Engine: ObservableObject {
             }
         }
         let stale = state.pendingDeliveries.count
-        state.pendingDeliveries.removeAll { now.timeIntervalSince($0.sentAt) > Self.pendingMaxAge && !$0.mayBeQueued }
+        // One whose "Send again" waits for the folder still has the id to send with.
+        state.pendingDeliveries.removeAll {
+            now.timeIntervalSince($0.sentAt) > Self.pendingMaxAge && !$0.mayBeQueued && folderWaits[$0.threadId] == nil
+        }
         if state.pendingDeliveries.count != stale { changed = true }
 
         let fresh = snapshot.flatMap { isFresh($0) && health == .full ? $0 : nil }
@@ -800,7 +841,8 @@ public final class Engine: ObservableObject {
         let decision = ResetPolicy.decideAuto(
             snapshot: read, health: effectiveHealth, settings: settings, state: state, sessions: sessions,
             paused: isPaused, now: now, hasPendingConsume: pendingConsume)
-        guard case let .spend(creditId) = decision, let marker = ResetPolicy.marker(for: read, now: now) else { return }
+        guard case let .spend(creditId) = decision, let marker = ResetPolicy.marker(for: read, now: now),
+              !isTerminating else { return }
         // The marker, kept whatever the outcome, limits automatic spends to one per week (D9).
         var next = state
         next.autoSpend = marker
@@ -906,11 +948,12 @@ public final class Engine: ObservableObject {
 
     /// Uses the same threshold as "Send again" in `runContinueNow`, so the button never meets "still being confirmed".
     private func continueStatus(of threadId: String) -> ContinueStatus? {
+        // Before the unconfirmed message it may be sending again.
+        if folderWaits[threadId] != nil { return .waitingForFolder }
         if let pending = state.pendingDeliveries.first(where: { $0.threadId == threadId }) {
             if pending.isUnconfirmed(now: now) { return .unconfirmed }
             return pending.canBeCancelled ? .queued : .confirming
         }
-        if folderWaits[threadId] != nil { return .waitingForFolder }
         guard let session = sessions.first(where: { $0.threadId == threadId }),
               case let .usageLimit(_, turn) = session.lastStop, state.settledStops[threadId] == turn else { return nil }
         return .settled
@@ -1003,7 +1046,7 @@ public final class Engine: ObservableObject {
     /// The limit is back but ChatGPT is closed. It is not opened for the owner, who is told once per stop (D39).
     private func tellDesktopClosed(_ id: String, turn: String) async {
         // Whenever that will be: the countdown is then news again.
-        countdownTold.remove("\(id)|\(turn)")
+        countdownTold[id] = nil
         guard state.desktopClosedNotified[id] != turn else { return }
         state.desktopClosedNotified[id] = turn
         saveState()
@@ -1082,6 +1125,7 @@ public final class Engine: ObservableObject {
         let use = folderUse(besides: session)
         guard !anotherIsQueued, use == .free else {
             waitsForContinue = true
+            countdownTold[id] = nil
             // Not for a message that may never leave its queue.
             if anotherIsQueued || use == .busy { wantAwake = true }
             return false
@@ -1128,7 +1172,8 @@ public final class Engine: ObservableObject {
         for (id, turn) in folderWaits {
             guard let chats = scannedDesktop else { return }
             guard let session = chats[id], session.rolloutStatus == .read, !DesktopQueuePolicy.hasMovedOn(session, from: turn),
-                  !state.pendingDeliveries.contains(where: { $0.threadId == id }) else {
+                  !state.pendingDeliveries.contains(where: { $0.threadId == id && !$0.isUnconfirmed(now: now) }) else {
+                // Not for an unconfirmed message: this is its "Send again".
                 folderWaits[id] = nil
                 continue
             }
@@ -1538,7 +1583,7 @@ public final class Engine: ObservableObject {
                 case .waitUntil, .waitForGate:
                     rememberAwaited(id, turn: turn)
                     // Closed again: by the time it opens, the countdown is news.
-                    if isFresh(read), read.ordinaryUsageAllowed == false { countdownTold.remove("\(id)|\(turn)") }
+                    if isFresh(read), read.ordinaryUsageAllowed == false { countdownTold[id] = nil }
                 case .countdown, .send:
                     rememberAwaited(id, turn: turn)
                     if let failed = failedAdds[id], failed.turnId == turn, now < failed.retryAt {
@@ -1572,13 +1617,19 @@ public final class Engine: ObservableObject {
             case let .countdown(seconds):
                 guard countdown == nil else { continue }
                 if session.host == .desktop {
+                    // It would end like the last one, in a failed read.
+                    guard readError == nil else {
+                        waitsForContinue = true
+                        wantAwake = true
+                        continue
+                    }
                     guard await isDesktopReady(session, turn: turn), countdown == nil, mayStillSend(id, turn: turn, to: target)
                     else { continue }
                 }
                 let pid = currentTabs.first { $0.ref == target.tab }?.codexPid
                 countdown = Countdown(
                     threadId: id, turnId: turn, text: text, until: now.addingTimeInterval(TimeInterval(seconds)), target: target, pid: pid)
-                if session.host == .terminal || countdownTold.insert("\(id)|\(turn)").inserted {
+                if session.host == .terminal || isNewCountdown(id, turn: turn, seconds: TimeInterval(seconds)) {
                     await note(.continueCountdown(threadId: id, seconds: seconds), text: text, target: target)
                 }
             case .send:
@@ -1609,6 +1660,19 @@ public final class Engine: ObservableObject {
         if let wait = earliestWait, isPaused || state.settledStops[wait.target.threadId] == wait.target.turnId { earliestWait = nil }
         publishNextAction(earliestWait: earliestWait)
         publishTabs()
+    }
+
+    /// Whether the owner has to be told about the countdown that starts now: its Cancel is their only chance.
+    private func isNewCountdown(_ id: String, turn: String, seconds: TimeInterval) -> Bool {
+        let until = now.addingTimeInterval(seconds)
+        if let last = countdownTold[id], last.turnId == turn,
+           now.timeIntervalSince(last.until) <= DesktopQueuePolicy.countdownRepeat,
+           now.timeIntervalSince(last.toldAt) < DesktopQueuePolicy.countdownSilence {
+            countdownTold[id]?.until = until
+            return false
+        }
+        countdownTold[id] = ToldCountdown(turnId: turn, toldAt: now, until: until)
+        return true
     }
 
     private func noteStillReached(_ threadId: String, turn: String) async {
@@ -1818,7 +1882,7 @@ public final class Engine: ObservableObject {
         state.loop[pending.threadId] = loop
         failedAdds[pending.threadId] = nil
         // Should this message be taken back and the stop continued again, that is another countdown.
-        countdownTold = countdownTold.filter { !$0.hasPrefix("\(pending.threadId)|") }
+        countdownTold[pending.threadId] = nil
         sentSinceRead = true
         saveState()
     }
@@ -1827,7 +1891,7 @@ public final class Engine: ObservableObject {
     /// matched to it ("Continue now").
     private func send(threadId: String, turn: String, text: String, tab: TabRef?, reuse: PendingDelivery?) async {
         let target = tab.map(GuardTarget.terminal)
-        guard let pending = await store(threadId, turn: turn, text: text, target: target, reuse: reuse) else { return }
+        guard !isTerminating, let pending = await store(threadId, turn: turn, text: text, target: target, reuse: reuse) else { return }
         sendingThread = threadId
         let request = ContinueRequest(threadId: threadId, text: pending.text, clientMessageId: pending.clientMessageId, tab: tab)
         let result = await dependencies.delivery.deliver(request)
