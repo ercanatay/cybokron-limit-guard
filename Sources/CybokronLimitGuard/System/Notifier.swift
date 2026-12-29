@@ -9,7 +9,6 @@ import UserNotifications
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private nonisolated static let logger = Logger(subsystem: "com.cybokron.limitguard", category: "notifier")
     private static let explainedKey = "notifications.permissionExplained"
-    private static let countdownIdentifier = "limitguard.countdown"
     private nonisolated static let threadIdKey = "threadId"
 
     /// Called with the thread id when the owner presses "Cancel" on the countdown notification.
@@ -85,18 +84,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = text.body
         if let action = note.action { content.categoryIdentifier = action.category }
         if let threadId = note.threadId { content.userInfo = [Self.threadIdKey: threadId] }
-        var identifier = UUID().uuidString
-        if case .continueCountdown = note {
-            identifier = Self.countdownIdentifier
-        } else {
-            // The countdown is over once the continue is sent, skipped or stopped.
-            switch note {
-            case .continueSent, .continueSkipped, .unconfirmed, .loopStopped, .runawayStopped, .desktopClosed:
-                center.removeDeliveredNotifications(withIdentifiers: [Self.countdownIdentifier])
-            default:
-                break
-            }
-        }
+        let identifier = note.notificationIdentifier ?? UUID().uuidString
+        // Only this session's: another one's Cancel has to stay.
+        if let ended = note.endedCountdownIdentifier { center.removeDeliveredNotifications(withIdentifiers: [ended]) }
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { error in
             if let error {
                 Self.logger.error("notification not shown: \(String(describing: error), privacy: .public)")
