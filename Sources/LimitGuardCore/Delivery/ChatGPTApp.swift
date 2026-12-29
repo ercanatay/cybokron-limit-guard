@@ -24,6 +24,11 @@ public enum ChatGPTApp {
         canonicalId(threadId).flatMap { URL(string: "codex://threads/wake/\($0)") }
     }
 
+    /// Of several running copies, the one that holds the Codex `DesktopQueueDelivery` runs; else the first.
+    public static func copyWithQueue(among bundles: [URL]) -> URL? {
+        bundles.first { CodexLocator.chatGPTPath.hasPrefix($0.standardizedFileURL.path + "/") } ?? bundles.first
+    }
+
     private static func canonicalId(_ threadId: String) -> String? {
         guard let uuid = UUID(uuidString: threadId) else { return nil }
         let id = uuid.uuidString.lowercased()

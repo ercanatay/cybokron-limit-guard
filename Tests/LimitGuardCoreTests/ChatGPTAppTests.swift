@@ -44,6 +44,13 @@ struct ChatGPTAppTests {
         }
     }
 
+    @Test func wakesTheCopyWithTheQueue() {
+        let other = URL(fileURLWithPath: "/Users/x/Applications/ChatGPT.app"), standard = URL(fileURLWithPath: "/Applications/ChatGPT.app")
+        #expect(ChatGPTApp.copyWithQueue(among: [other, standard]) == standard)
+        #expect(ChatGPTApp.copyWithQueue(among: [other]) == other)
+        #expect(ChatGPTApp.copyWithQueue(among: []) == nil)
+    }
+
     @Test func openingReportsTheSystemsAnswer() {
         #expect(ChatGPTApp.openChat(threadId: Self.id) { _ in true })
         #expect(!ChatGPTApp.openChat(threadId: Self.id) { _ in false })
