@@ -15,15 +15,21 @@ enum DesktopQueuePolicy {
     static let watchInterval: TimeInterval = 10
     /// A turn without a sign of life for this long no longer counts as running (Codex may have been killed).
     static let runningMaxSilence: TimeInterval = 30 * 60
+    /// After an add that changed nothing, the wait before each further try; then the stop is given up.
+    static let retryDelays: [TimeInterval] = [30, 120]
+    /// How long ChatGPT must be gone before its queue is forgotten; an update replaces it within minutes.
+    static let forgetAfterUninstall: TimeInterval = 3600
 
     /// Why `pending` should leave the queue now; nil to leave it there. `stopTurn` is the stop it was sent
     /// for. `session` is nil when the chat is unknown. `gate` is a fresh `ordinaryUsageAllowed`, else nil.
+    /// `isHealthy`: the limits are still reported in a way the app understands.
     static func withdrawal(
-        of pending: PendingDelivery, session: SessionState?, stopTurn: String?, gate: Bool?, appIsRunning: Bool,
-        mode: DesktopContinueMode, now: Date
+        of pending: PendingDelivery, session: SessionState?, stopTurn: String?, gate: Bool?, isHealthy: Bool,
+        appIsRunning: Bool, settings: Settings, now: Date
     ) -> WithdrawReason? {
         if let session, session.rolloutStatus == .read, hasMovedOn(session, from: stopTurn) { return .ownerActed }
-        if mode != .automatic { return .modeChanged }
+        if settings.desktopMode != .automatic || (!settings.autoContinue && pending.isManual != true) { return .modeChanged }
+        if !isHealthy { return .readOnly }
         if gate == false { return .limitClosed }
         if !appIsRunning { return .appClosed }
         return now.timeIntervalSince(pending.sentAt) >= withdrawAfter ? .notPickedUp : nil
@@ -37,7 +43,14 @@ enum DesktopQueuePolicy {
     }
 
     static func isDueForWake(_ pending: PendingDelivery, now: Date) -> Bool {
-        pending.wokenAt == nil && now.timeIntervalSince(pending.sentAt) >= wakeAfter
+        pending.mayBeQueued && pending.withdrawal == nil && pending.wokenAt == nil
+            && (wakeAfter..<withdrawAfter).contains(now.timeIntervalSince(pending.sentAt))
+    }
+
+    /// The link makes ChatGPT send, so it takes what a send takes: a gate and a chat that were just looked at.
+    static func mayWake(session: SessionState?, stopTurn: String?, gate: Bool?, isHealthy: Bool) -> Bool {
+        guard gate == true, isHealthy, let session, session.rolloutStatus == .read else { return false }
+        return !hasMovedOn(session, from: stopTurn)
     }
 
     /// Every look runs its own app-server, so a message that can't be taken back is asked about ever less
@@ -58,7 +71,7 @@ enum DesktopQueuePolicy {
         guard pending.mayBeQueued else { return nil }
         var dates: [Date] = []
         if let withdrawnAt = pending.withdrawnAt {
-            dates = [withdrawnAt.addingTimeInterval(withdrawSettle)]
+            dates = [withdrawSettle, Engine.confirmWindow].map(withdrawnAt.addingTimeInterval)
         } else if now.timeIntervalSince(pending.sentAt) < withdrawAfter + withdrawGrace {
             dates = [now.addingTimeInterval(watchInterval), pending.sentAt.addingTimeInterval(withdrawAfter)]
             if pending.wokenAt == nil { dates.append(pending.sentAt.addingTimeInterval(wakeAfter)) }
@@ -74,6 +87,9 @@ extension PendingDelivery {
     var mayBeQueued: Bool { isDesktop && leftQueueAt == nil }
 
     var canBeWithdrawn: Bool { mayBeQueued && withdrawal == nil }
+
+    /// Also while it is taken back only for now: a cancel then keeps it from being sent again.
+    var canBeCancelled: Bool { mayBeQueued && withdrawal.map(\.resumesLater) ?? true }
 
     /// When the continue counts as unconfirmed; nil while its removal from the queue is being settled.
     var unconfirmedAfter: Date? {

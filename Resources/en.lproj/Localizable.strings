@@ -377,6 +377,7 @@
 "engine.skip.desktopNotPickedUp" = "ChatGPT didn't pick up the message, so it was withdrawn.";
 "engine.skip.desktopFolderMissing" = "The chat's project folder no longer exists.";
 "engine.skip.desktopUnsupported" = "This ChatGPT version can't be continued automatically.";
+"engine.skip.desktopExpired" = "This chat waited too long to continue automatically.";
 "engine.cancel.tooLate" = "Too late to cancel: the continue was already sent.";
 
 /* Notifications and engine status (task 11b) */
@@ -485,6 +486,8 @@
 "popover.desktop.notifyOnly" = "You'll be told when the limit is back.";
 "popover.desktop.manualOnly" = "Continue this chat by hand.";
 "popover.desktop.appClosed" = "ChatGPT is closed. Continues after you open it.";
+"notify.desktopQueued.body" = "Waiting for ChatGPT to start the continue message.";
+"popover.desktop.waitingForFolder" = "Continues once the other session in this folder is done.";
 "popover.desktop.open" = "Open chat";
 "popover.desktop.search" = "Search chats";
 "popover.desktop.showAll" = "All chats…";

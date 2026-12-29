@@ -372,6 +372,7 @@
 "engine.skip.desktopNotPickedUp" = "ChatGPT mesajı almadı, bu yüzden geri çekildi.";
 "engine.skip.desktopFolderMissing" = "Sohbetin proje klasörü artık mevcut değil.";
 "engine.skip.desktopUnsupported" = "Bu ChatGPT sürümü otomatik olarak devam ettirilemez.";
+"engine.skip.desktopExpired" = "Bu sohbet otomatik olarak devam etmek için çok uzun süre bekledi.";
 "engine.cancel.tooLate" = "İptal etmek için çok geç: devam mesajı zaten gönderildi.";
 
 /* Bildirimler ve motor durumu (görev 11b) */
@@ -479,6 +480,7 @@
 "popover.desktop.notifyOnly" = "Limit yeniden açıldığında size bildirilir.";
 "popover.desktop.manualOnly" = "Bu sohbete elle devam edin.";
 "popover.desktop.appClosed" = "ChatGPT kapalı. Uygulamayı açtığınızda devam eder.";
+"notify.desktopQueued.body" = "ChatGPT'nin devam mesajını başlatması bekleniyor.";
 "popover.desktop.open" = "Sohbeti aç";
 "popover.desktop.search" = "Sohbetlerde ara";
 "popover.desktop.showAll" = "Tüm sohbetler…";
