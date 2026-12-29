@@ -403,14 +403,14 @@ remote hosts, and any UI scripting.
 **Selection.** The owner ticks chats by thread id; nothing is guarded by default. The §7 rules (gate,
 countdown, cancel, pause, loop guard, stop age, confirmation) apply unchanged.
 
-**Delivery: the per-thread queue (gate A, provisional).** The desktop app does not use the shared
+**Delivery: the per-thread queue (gate A).** The desktop app does not use the shared
 daemon, so §9.0 cannot reach its chats. Codex's own per-thread queue (`thread/queue/add`, experimental
 API) can: the desktop app's app-server polls it. Verified: a loaded chat starts within 10 s (S7); a chat
-that is not loaded starts after the wake link, without taking focus (S8, 1 of 2 runs); an item added
+that is not loaded starts after the wake link, without taking focus (S8, 2 of 2 runs); an item added
 while ChatGPT is closed can be withdrawn and does not run later (S9a). ChatGPT keeps a chat loaded for
 up to 3 hours after it leaves the screen (read from the app bundle).
 
-If the second S8 run fails, gate A′ applies. If queue support is missing, gate B applies (D42).
+The gate is closed with A. If queue support is missing, B applies (D42).
 
 | Gate | Behaviour |
 |---|---|
@@ -418,7 +418,7 @@ If the second S8 run fails, gate A′ applies. If queue support is missing, gate
 | A′ | Queue only for chats loaded in the app; otherwise withdraw and notify |
 | B | Notify only; "Open chat" opens `codex://threads/<id>` and the owner sends the message |
 
-No release before S8 repetition 2 and S10 (a real usage limit) have passed.
+No release before S10 (a real usage limit) has passed.
 
 **Sending (Engine).** `desktopMode` is `automatic` by default; `notifyOnly` and `off` never send, "Continue
 now" included. After the countdown the settings, limits, chat, ChatGPT and folder are looked at again; a
@@ -607,7 +607,7 @@ Our differentiators: auto-continue + credit management + loop guards in one nati
 | D32 | Auto-spend guard: max one automatic spend per account every 7 days; `AutoSpendMarker {accountId, spentAt}` written before consume (auto only), kept on any outcome (replaces the `resetsAt`-keyed marker) | builder |
 | D33 | No "LG" letters anywhere (confusable with the LG brand): menu-bar item is a gauge SF Symbol, app icon is a shield + gauge needle | owner |
 | D34 | Subagent threads (`threads.source` contains "subagent") are excluded from scanning; a parent's continue resumes them | builder |
-| D35 | Desktop chats are continued through Codex's per-thread queue, never through UI automation. S7, S8 (1 of 2) and S9a passed; the fallback is notify only (gate B, §9.2) | owner |
+| D35 | Desktop chats are continued through Codex's per-thread queue, never through UI automation. S7, S8 and S9a passed; the fallback is notify only (gate B, §9.2) | owner |
 | D36 | A desktop guard is keyed by thread id and survives relaunches; nothing is guarded by default | owner |
 | D37 | Nothing is queued before the gate opens; an item not picked up within 120 s is withdrawn (S9a passed) | owner |
 | D38 | If the chat's queue already holds a message, nothing is added; the owner is told | owner |

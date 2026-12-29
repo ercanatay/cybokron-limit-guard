@@ -84,8 +84,8 @@ throwaway chat.
 |---|---|
 | S6 read-only queue access | **Passed** for stored threads and an open desktop chat. A closed desktop chat is checked with S8 |
 | S7 queue add, chat open | **Passed, 5 of 5** (plus 2 later runs, and 1 on codex 0.180), without the wake link. On-screen appearance not confirmed yet |
-| S8 queue add, chat not loaded, wake link | **Passed, 1 of 2 planned**; needed the wake link, focus unchanged |
-| S9 withdraw, ChatGPT closed, owner types | **S9a passed.** (b) dropped, D39 rules it out. (c) not run |
+| S8 queue add, chat not loaded, wake link | **Passed, 2 of 2**; needed the wake link both times, focus unchanged |
+| S9 withdraw, ChatGPT closed, owner types | **S9a passed, 2 of 2.** (b) dropped, D39 rules it out. (c) not run |
 | S11 compressed rollouts | **Mostly passed**; a compressed thread that ended on the limit was not available |
 
 ## S6 — read-only access to the thread queue
@@ -167,7 +167,7 @@ for S8 and the wake link was not opened.
   not the wake link; still, `activates = false` alone does not protect the owner's focus, so S8 must
   check the wake link for the same effect.
 
-## S9a and S8 — measured on 0.180.0-alpha.5.1 (14:46–14:49)
+## S9a and S8 — measured on 0.180.0-alpha.5.1 (14:46–14:49 and 17:11–17:13)
 
 The probe waited for the owner to quit and reopen ChatGPT, with the new chat screen as its last screen.
 
@@ -185,13 +185,22 @@ The probe waited for the owner to quit and reopen ChatGPT, with the new chat scr
 - One new turn, one matching `client_id`, and the same model, effort, approval policy, sandbox and folder.
 - **Focus did not change.** Terminal was in front from 14:47:06 until after the turn, according to both
   the probe and the macOS log. Unlike the `threads/new` link, the wake link stayed in the background.
-- The chat was loaded in ChatGPT afterwards, so a second repetition needs another restart.
+- The chat was loaded in ChatGPT afterwards, so the second repetition needed another restart.
+
+**S9a and S8, repetition 2** (17:11, same version)
+- S9a: queued (length 1), withdrawn with `deleted: true` while ChatGPT was closed. It was reopened after
+  24 s; no turn had started 45 s later.
+- S8: the chat was not loaded and the item was not picked up within 20 s. The turn started 0.8 s after
+  the wake link (21.0 s after the add) and ended at 24.7 s: one new turn, one matching `client_id`,
+  settings unchanged.
+- Focus did not change: another app (not ChatGPT, this time not Terminal either) stayed in front from
+  13 s before the add until after the turn.
 
 **S7 repeated on 0.180** (14:49, chat loaded): turn started after 6.7 s, one turn, id matched, settings
 unchanged, Terminal stayed in front.
 
-Totals: 10 turns and 10 user messages with distinct ids (1 from the owner, 9 from the probe), one
-withdrawn item, no errors. No other thread was updated between 14:46 and the last check at 14:48.
+Totals after both rounds: 11 turns and 11 user messages with distinct ids (1 from the owner, 10 from the
+probe), two withdrawn items, no errors. No other thread was updated during the S9a and S8 runs.
 
 ## S11 — reading the last turn without the rollout file
 
@@ -203,13 +212,16 @@ withdrawn item, no errors. No other thread was updated between 14:46 and the las
 - 9 of 9 threads that exist only as `.jsonl.zst` were readable. None had ended on the limit, so that
   exact combination is still unobserved. Reading did not decompress the file on disk.
 
-## Decision gate: **A′ secured, A provisional** (2026-12-29)
+## Decision gate: **A** (closed 2026-12-29)
 
-S6, S7 and S9a passed, which is everything A′ needs. S8 passed once; its criterion is 2 of 2, so A is
-final only after one more repetition. If that fails, the wake step is dropped and A′ remains.
+S6, S7, S8 (2 of 2) and S9a (2 of 2) passed: queue the continue and, if it is not picked up within 20 s,
+open the wake link once. S8 was planned with 5 repetitions and reduced to 2, because each one needs a
+ChatGPT restart.
 
-- Queue delivery (M2: T7–T9) may start. A and A′ share everything except the wake step.
-- Still required before a release: S8 repetition 2 and S10 (a real usage limit).
+- Queue delivery (M2: T7–T9) may start, including the wake step.
+- Still required before a release: S10 (a real usage limit).
+- The chat was unloaded by restarting ChatGPT, not by its 3-hour limit. That case is expected to behave
+  the same and was not measured.
 - Not gating, still open: how the messages look on screen, S9c (the owner types while an item is
   queued) and withdrawing while ChatGPT is open. T9 covers the last two with fake-server tests.
 - These are results for two alpha builds of an experimental API. Repeat S7 after ChatGPT updates.

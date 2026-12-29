@@ -4,8 +4,8 @@
 > §3'teki karar kapısı geçilmeden M2'ye (kuyrukla teslimat) başlanmaz.
 
 - **Tarih:** 29.12.2026 · **Taban:** `main` 8bdcd02 (v0.1.1) · **Hedef sürüm:** v0.2.0
-- **Durum:** Plan ve Q1–Q8 önerileri onaylandı (29.12.2026). M0: S6, S7 ve S9a geçti, S8 iki tekrarın birinde geçti.
-  Karar: **A′ kesin, A geçici.** M2 başlayabilir. Yayın için S8'in ikinci tekrarı ve S10 şart.
+- **Durum:** Plan ve Q1–Q8 önerileri onaylandı (29.12.2026). M0 bitti: S6, S7, S8 ve S9a geçti.
+  Karar: **A planı** (kuyruk + gerekirse wake). M2 başlayabilir. Yayın için S10 şart.
 - **Spec:** `docs/design/limit-guard-spec.md` (D1–D34). Bu plan D35–D43'ü önerir (§4.9).
 - **Dil:** Plan, istek üzerine Türkçe. Kod, commit ve spec güncellemeleri repo kuralı gereği İngilizce kalır.
 
@@ -370,19 +370,19 @@ Testlerde gerçek Codex süreci çalışmaz; `FakeAppServer`, sahte saat ve saht
 
 ### M0: Spike'lar (S6–S9)
 
-- [ ] **T0** (M, ağır, sahibiyle): S6–S9'u uygula, sonuçları `limit-guard-spike.md`'ye yaz, karar kapısını işlet.
+- [x] **T0** (M, ağır, sahibiyle): S6–S9'u uygula, sonuçları `limit-guard-spike.md`'ye yaz, karar kapısını işlet.
   *Kabul:* A, A′ veya B kararı ve D35–D43 spec'te.
   - [x] S6, saklanan sohbetlerde (29.12.2026): boş liste döndü, sohbet yüklenmedi, kilit alınmadı.
   - [x] S6, masaüstü sohbeti açıkken. Kapalı hâli S8 ile birlikte bakılacak.
   - [x] S7 (12:41–12:43): 5/5, wake olmadan 3,0–9,6 sn'de tek tur; `client_id` eşleşti, ayarlar aynı kaldı.
   - [x] S9a (14:46, codex 0.180): ChatGPT kapalıyken eklenen öğe geri çekildi, açılışta tur başlamadı.
   - [x] S8, 1. tekrar (14:47): 20 sn'de alınmadı, wake'ten 0,8 sn sonra tek tur başladı, Terminal önde kaldı.
-  - [ ] S8, 2. tekrar: ChatGPT'nin bir kez daha kapatılıp açılması gerekiyor.
+  - [x] S9a ve S8, 2. tekrar (17:11): aynı sonuç; wake'ten 0,8 sn sonra tek tur, odak değişmedi.
   - [x] S7'nin 0.180.0-alpha.5.1 üzerinde tekrarı (14:49): 6,7 sn, tek tur.
   - [ ] S9c: öğe kuyruktayken kullanıcının yazması. Kapıyı etkilemez, T9 testleri kapsar. (S9b, D39 nedeniyle gereksiz.)
   - [x] S11, kısmen: `thread/turns/list` limit duruşunu veriyor ve `.jsonl.zst` okunuyor; ikisi bir arada görülmedi.
   - [x] D35–D43 spec'te.
-  - [x] **Karar: A′ kesin, A geçici.** S8'in ikinci tekrarı kalırsa wake adımı çıkarılır.
+  - [x] **Karar: A.** S10, yayın kapısı olarak kalıyor.
 
 ### M1: Görme, seçme, haber verme (spike sonucundan bağımsız)
 
