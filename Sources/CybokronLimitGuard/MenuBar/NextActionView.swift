@@ -7,6 +7,7 @@ import SwiftUI
 struct NextActionView: View {
     let action: NextAction
     let tabs: [EngineTab]
+    let desktopThreads: [EngineDesktopThread]
     let palette: PanelPalette
     let cancel: () -> Void
 
@@ -52,8 +53,9 @@ struct NextActionView: View {
         }
     }
 
-    /// "~/project (ttys003)" for the tab the thread is mapped to.
+    /// "~/project (ttys003)" for the tab the thread is mapped to, or a ChatGPT desktop chat's name.
     private func target(_ threadId: String) -> String {
+        if let chat = desktopThreads.first(where: { $0.threadId == threadId }) { return chat.name }
         guard let tab = tabs.first(where: { $0.threadId == threadId })?.tab else {
             return L10n.Popover.Next.unknownTarget
         }

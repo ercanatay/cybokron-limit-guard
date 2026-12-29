@@ -12,8 +12,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private static let countdownIdentifier = "limitguard.countdown"
     private nonisolated static let threadIdKey = "threadId"
 
-    /// Called when the owner presses "Cancel" on the countdown notification.
-    var onCancelCountdown: (() -> Void)?
+    /// Called with the thread id when the owner presses "Cancel" on the countdown notification.
+    var onCancelCountdown: ((String) -> Void)?
     /// Called with the thread id when the owner presses "Send again" on an unconfirmed continue (D24).
     var onSendAgain: ((String) -> Void)?
     /// Called with the thread id when the owner presses "Open chat" on a waiting ChatGPT desktop chat.
@@ -91,7 +91,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         } else {
             // The countdown is over once the continue is sent, skipped or stopped.
             switch note {
-            case .continueSent, .continueSkipped, .unconfirmed, .loopStopped, .runawayStopped:
+            case .continueSent, .continueSkipped, .unconfirmed, .loopStopped, .runawayStopped, .desktopClosed:
                 center.removeDeliveredNotifications(withIdentifiers: [Self.countdownIdentifier])
             default:
                 break
@@ -110,6 +110,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case .limitStillReached: return L10n.Notify.limitStillReached
         case .limitIsBack: return L10n.Notify.limitIsBack
         case .desktopReady: return L10n.Notify.desktopReady
+        case .desktopClosed: return L10n.Notify.desktopClosed
         case let .continueCountdown(_, seconds): return L10n.Notify.countdown(seconds)
         case .continueSent: return L10n.Notify.continueSent
         case let .continueSkipped(_, reason): return L10n.Notify.continueSkipped(reason)
@@ -141,7 +142,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let threadId = response.notification.request.content.userInfo[Self.threadIdKey] as? String
         await MainActor.run {
             switch action {
-            case .cancelCountdown: onCancelCountdown?()
+            case .cancelCountdown: if let threadId { onCancelCountdown?(threadId) }
             case .sendAgain: if let threadId { onSendAgain?(threadId) }
             case .openChat: if let threadId { onOpenChat?(threadId) }
             }

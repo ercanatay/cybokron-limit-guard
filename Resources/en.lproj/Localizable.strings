@@ -359,6 +359,10 @@
 "engine.skip.limitNotBack" = "Codex still reports the limit as reached.";
 "engine.skip.loopGuard" = "Stopped after the maximum number of tries.";
 "engine.skip.runaway" = "Stopped: the last continued turns each ended within a minute.";
+"engine.skip.desktopQueueBusy" = "This chat already has queued messages, so nothing was sent.";
+"engine.skip.desktopNotPickedUp" = "ChatGPT didn't pick up the message, so it was withdrawn.";
+"engine.skip.desktopFolderMissing" = "The chat's project folder no longer exists.";
+"engine.skip.desktopUnsupported" = "This ChatGPT version can't be continued automatically.";
 "engine.cancel.tooLate" = "Too late to cancel: the continue was already sent.";
 
 /* Notifications and engine status (task 11b) */
@@ -386,6 +390,8 @@
 "notify.runawayStopped.body" = "Continued turns keep ending within a minute, so Limit Guard stopped.";
 "notify.desktopReady.body" = "A ChatGPT chat is waiting. Open it to continue.";
 "notify.desktopReady.title" = "Your limit is back";
+"notify.desktopClosed.body" = "Open ChatGPT and the guarded chat continues.";
+"notify.desktopClosed.title" = "ChatGPT is closed";
 "notify.resetUsed.reset.title" = "Reset credit used";
 "notify.resetUsed.reset.body" = "Your Codex limits were reset.";
 "notify.resetUsed.nothing.title" = "Nothing to reset";

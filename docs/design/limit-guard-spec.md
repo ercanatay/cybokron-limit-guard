@@ -417,6 +417,29 @@ If the second S8 run fails, gate A′ applies. If queue support is missing, gate
 
 No release before S8 repetition 2 and S10 (a real usage limit) have passed.
 
+**Sending (Engine).** `desktopMode` is `automatic` by default; `notifyOnly` and `off` never send, "Continue
+now" included. After the countdown the settings, limits, chat, ChatGPT and folder are looked at again; a
+failed limits read counts as a closed gate. The pending delivery is saved, then the message is added once.
+
+| Time after the add | Step |
+|---|---|
+| every 10 s | scan; the owner's activity, a closed ChatGPT, a pause, an untick, a cancel, another mode or a closed gate takes the message back |
+| 20 s | still queued: the wake link, once |
+| 120 s | still queued: `thread/queue/delete` |
+| 10 s after a deletion | a new scan without our `client_id`: not sent. With it: sent |
+
+- "Continue sent" is only said when the rollout shows our `client_id`, never when the message is queued.
+- An unknown outcome is never answered with another add. The queue and the rollout are asked for the same id;
+  after 120 s without a trace it is "unconfirmed", and only "Send again" repeats it, with the same id.
+- A message taken back because of a pause, a closed ChatGPT or a closed gate leaves the stop open; after any
+  other reason the stop is settled. Every attempt counts for the loop guard.
+- At launch, leftovers older than 120 s are withdrawn before anything else is sent. One that can't be
+  withdrawn is kept and asked about hourly.
+- One message is queued at a time. A guarded chat whose folder another guarded chat works in waits for it;
+  a turn silent for 30 minutes no longer counts as working. "Continue now" does not wait for the folder.
+- Queue support is probed with `thread/queue/list` when a guarded chat first waits, and again when ChatGPT
+  is opened.
+
 ## 10. Settings
 
 General: Launch at login (`SMAppService.mainApp`, default on) · Show % in menu bar (on) ·

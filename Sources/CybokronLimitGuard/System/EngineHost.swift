@@ -66,6 +66,8 @@ final class EngineHost {
         let delivery = AppServerDelivery(client: AppServerClient(
             transportFactory: { WebSocketTransport.codexProxy(executable: resolve()) },
             clientName: "cybokron-limit-guard", clientVersion: clientVersion))
+        // Always the Codex inside ChatGPT, never the override: it has to match the queue ChatGPT reads.
+        let desktopDelivery = DesktopQueueDelivery(clientName: "cybokron-limit-guard", clientVersion: clientVersion)
         let sessions = SessionScanner(
             index: ThreadIndex(databaseURL: ThreadIndex.locateDatabase() ?? Self.fallbackIndexURL),
             reader: RolloutReader())
@@ -74,13 +76,13 @@ final class EngineHost {
         let engine = Engine(Engine.Dependencies(
             clock: SystemClock(),
             environment: AppEngineEnvironment(notifier: notifier, keepAwake: keepAwake),
-            account: account, sessions: sessions, delivery: delivery,
+            account: account, sessions: sessions, delivery: delivery, desktopDelivery: desktopDelivery,
             dataDirectory: AppPaths.dataDirectory,
             // An unreadable file means defaults: the notice counts as not accepted, so nothing acts.
             settings: { (try? store.load()?.clamped()) ?? Settings() },
             codexVersion: version))
         self.engine = engine
-        notifier.onCancelCountdown = { [weak engine] in engine?.cancelNextAction() }
+        notifier.onCancelCountdown = { [weak engine] in engine?.cancelContinue(threadId: $0) }
         // Only while that continue is still unconfirmed, so a late tap can't start a continue for a later stop.
         notifier.onSendAgain = { [weak engine] threadId in
             guard let engine, engine.canSendAgain(threadId: threadId) else { return }

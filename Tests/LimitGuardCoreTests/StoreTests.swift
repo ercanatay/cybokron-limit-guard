@@ -255,13 +255,45 @@ struct DesktopStoreTests {
         }
     }
 
+    /// A queued desktop message survives a relaunch with all that is known about it; one from an older
+    /// version is a Terminal one.
+    @Test func pendingDesktopDeliverySurvivesRoundTrip() throws {
+        try withStore(AppState.self) { store in
+            var state = AppState()
+            var pending = PendingDelivery(threadId: "d1", clientMessageId: UUID(), text: "go", sentAt: date, host: .desktop)
+            pending.queuedSubmissionId = "item"
+            pending.wokenAt = date.addingTimeInterval(20)
+            pending.withdrawal = .paused
+            pending.withdrawnAt = date.addingTimeInterval(30)
+            pending.leftQueueAt = date.addingTimeInterval(40)
+            state.pendingDeliveries = [pending]
+            state.desktopClosedNotified = ["d1": "u1"]
+            try store.save(state)
+            #expect(try store.load() == state)
+        }
+        let old = #"{"schemaVersion":1,"pendingDeliveries":[{"threadId":"t1","clientMessageId":"019B6A52-3C1E-7D40-9F2A-5B8C7E61D034","text":"go","sentAt":"2026-12-29T10:00:00Z"}]}"#
+        try withStore(AppState.self, json: old) { store in
+            let pending = try #require(try store.load()?.pendingDeliveries.first)
+            #expect(pending.host == nil && !pending.isDesktop && !pending.mayBeQueued)
+        }
+    }
+
+    /// A reason from a newer version must not make the state file unusable.
+    @Test func unknownWithdrawReasonStillLoads() throws {
+        let json = #"{"schemaVersion":1,"pendingDeliveries":[{"threadId":"d1","clientMessageId":"019B6A52-3C1E-7D40-9F2A-5B8C7E61D034","text":"go","sentAt":"2026-12-29T10:00:00Z","host":"desktop","withdrawal":"future"}]}"#
+        try withStore(AppState.self, json: json) { store in
+            let state = try #require(try store.load())
+            #expect(state.pendingDeliveries.first?.withdrawal == .notPickedUp)
+        }
+    }
+
     @Test func newChatGuardingIsOffByDefault() throws {
         try withStore(Settings.self, json: #"{"schemaVersion":1,"guardNewTabsAutomatically":true}"#) { store in
             for settings in [Settings(), try #require(try store.load())] {
                 #expect(!settings.guardNewDesktopThreadsAutomatically)
                 #expect(settings.guardNewDesktopThreadsSince == nil)
                 #expect(settings.desktopMode == Settings.defaultDesktopMode)
-                #expect(settings.desktopMode == .notifyOnly)
+                #expect(settings.desktopMode == .automatic)
             }
         }
     }

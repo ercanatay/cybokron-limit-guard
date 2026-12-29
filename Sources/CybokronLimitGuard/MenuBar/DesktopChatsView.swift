@@ -23,7 +23,8 @@ struct DesktopChatsSection: View {
                         if index > 0 { Divider().overlay(palette.hairline) }
                         DesktopChatRowView(row: row, engine: engine, model: model, palette: palette)
                     }
-                    Text(model.desktopMode == .automatic ? L10n.Popover.Desktop.guardHelp : L10n.Popover.Desktop.notifyOnly)
+                    Text(DesktopChatsPresentation.sends(mode: model.desktopMode, isSupported: engine.desktopQueueSupport)
+                        ? L10n.Popover.Desktop.guardHelp : L10n.Popover.Desktop.notifyOnly)
                         .font(.caption2)
                         .foregroundStyle(palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -76,13 +77,19 @@ struct DesktopChatRowView: View {
                 // The checkbox's label says what the pill and the note say.
                 if let pill { Pill(text: pill.text, tint: pill.tint).accessibilityHidden(true) }
             }
-            if let noteText {
-                Text(noteText)
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 22)
-                    .accessibilityHidden(true)
+            if noteText != nil || action != nil {
+                HStack(spacing: PanelMetrics.s) {
+                    if let noteText {
+                        Text(noteText)
+                            .font(.caption)
+                            .foregroundStyle(palette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                    }
+                    Spacer(minLength: PanelMetrics.xs)
+                    if let action { button(action) }
+                }
+                .padding(.leading, 22)
             }
         }
         .contentShape(Rectangle())
@@ -93,6 +100,45 @@ struct DesktopChatRowView: View {
         }
     }
 
+    @ViewBuilder private func button(_ action: DesktopChatsPresentation.Action) -> some View {
+        if model.continuing.contains(row.threadId) {
+            ProgressView().controlSize(.small)
+        } else {
+            let title = switch action {
+            case .continueNow: L10n.Popover.Sessions.continueNow
+            case .sendAgain: L10n.Popover.Sessions.sendAgain
+            case .cancel: L10n.Common.cancel
+            }
+            let enabled = action == .cancel || (limitIsBack && !isReadOnly)
+            Button(title) {
+                if action == .cancel {
+                    engine.cancelContinue(threadId: row.threadId)
+                } else {
+                    model.continueNow(threadId: row.threadId)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .lineLimit(1)
+            .fixedSize()
+            .disabled(!enabled)
+            .help(enabled ? "" : L10n.Popover.Sessions.continueNeedsLimit)
+            .accessibilityLabel("\(title): \(row.name)")
+        }
+    }
+
+    private var limitIsBack: Bool { engine.snapshot?.ordinaryUsageAllowed == true }
+
+    private var isReadOnly: Bool {
+        if case .readOnly = engine.health { return true }
+        return false
+    }
+
+    private var action: DesktopChatsPresentation.Action? {
+        DesktopChatsPresentation.action(
+            state: row.state, mode: model.desktopMode, isSupported: engine.desktopQueueSupport, limitIsBack: limitIsBack)
+    }
+
     private var folder: String { row.folder ?? L10n.Popover.Desktop.noProject }
     private var activity: String { PopoverFormat.relative(row.lastActivityAt, now: Date()) }
 
@@ -100,14 +146,16 @@ struct DesktopChatRowView: View {
         switch row.state {
         case .idle: row.isGuarded ? (L10n.Popover.Sessions.pillGuarded, .green) : nil
         case .waitingGuarded: (L10n.Popover.Sessions.pillGuarded, .green)
-        case .waitingNotGuarded: (L10n.Popover.Sessions.pillWaiting, .orange)
+        case .waitingNotGuarded, .settled: (L10n.Popover.Sessions.pillWaiting, .orange)
+        case .queued, .confirming: (L10n.Popover.Sessions.pillSending, .gray)
+        case .unconfirmed: (L10n.Popover.Sessions.pillNotSent, .orange)
         case .manualOnly: nil
         }
     }
 
     private var noteText: String? {
         let note = DesktopChatsPresentation.note(
-            state: row.state, mode: model.desktopMode, limitIsBack: engine.snapshot?.ordinaryUsageAllowed == true,
+            state: row.state, mode: model.desktopMode, isSupported: engine.desktopQueueSupport, limitIsBack: limitIsBack,
             appIsRunning: engine.desktopAppIsRunning, paused: engine.isPaused, autoContinue: model.autoContinue)
         return switch note {
         case .none: nil
@@ -118,6 +166,9 @@ struct DesktopChatRowView: View {
         case .notifyOnly: L10n.Popover.Desktop.notifyOnly
         case .manualOnly: L10n.Popover.Desktop.manualOnly
         case .waitingNotGuarded: L10n.Popover.Sessions.waitingNotGuarded
+        case .confirming: L10n.Popover.Sessions.confirming
+        case .unconfirmed: L10n.Popover.Sessions.unconfirmed
+        case .settled: L10n.Popover.Sessions.settled
         }
     }
 }

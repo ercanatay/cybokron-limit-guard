@@ -9,7 +9,8 @@ public enum AppLanguage: String, Codable, Equatable, CaseIterable {
     }
 }
 
-/// What happens to guarded ChatGPT desktop chats once the limit is back.
+/// What happens to guarded ChatGPT desktop chats once the limit is back. Only `automatic` ever sends
+/// anything, "Continue now" included.
 public enum DesktopContinueMode: String, Codable, Equatable, CaseIterable, Sendable {
     case automatic, notifyOnly, off
 
@@ -45,8 +46,8 @@ public struct NotificationToggles: Codable, Equatable {
 }
 
 public struct Settings: Codable, Equatable {
-    /// The mode for a file that has none. Stays `notifyOnly` until queue delivery has passed its spikes.
-    public static let defaultDesktopMode: DesktopContinueMode = .notifyOnly
+    /// The mode for a file that has none. Only chats the owner ticks are ever continued.
+    public static let defaultDesktopMode: DesktopContinueMode = .automatic
 
     public var noticeAcceptedVersion: Int?
     public var noticeAcceptedAt: Date?
