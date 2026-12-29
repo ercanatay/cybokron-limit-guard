@@ -1,10 +1,11 @@
 # Cybokron Limit Guard
 
-A free, open-source macOS menu bar app that watches your Codex CLI usage limits, continues
-interrupted Codex sessions once the limit resets, and — only if you allow it — uses a reset credit
-before the weekly limit runs out.
+A free, open-source macOS menu bar app that watches your Codex usage limits, continues
+interrupted Codex sessions (in the CLI and in the ChatGPT desktop app) once the limit resets, and —
+only if you allow it — uses a reset credit before the weekly limit runs out.
 
-> Status: Phase 1 (v0.1.0, in development). Codex CLI is the supported agent; English and Turkish.
+> Status: in development. Codex CLI and ChatGPT Desktop (Codex tab) are supported; English and
+> Turkish.
 
 ## Screenshots
 
@@ -49,6 +50,18 @@ The data in the screenshots is made up. All screenshots, in light and dark mode,
   usage is allowed again and sends a short "continue" message to that very conversation — in the
   conversation's language (`continue`, `devam et`; editable). A countdown (default 10 s) lets you
   cancel, and a task that finished normally is never continued.
+- **ChatGPT Desktop (Codex tab)**: lists the Codex chats of the ChatGPT app so you can tick the
+  ones to guard (none is guarded by default). When a guarded chat was cut off by the limit, Limit
+  Guard waits for the reset *and* for Codex to say usage is allowed, then adds `continue` /
+  `devam et` to ChatGPT's own message queue for that chat.
+  - This uses an **experimental** Codex queue API that may change with any ChatGPT or Codex update.
+    If this ChatGPT version doesn't support it, Limit Guard only notifies you.
+  - A message not picked up within 20 seconds gets a background wake link for that chat; after 120
+    seconds it is withdrawn.
+  - Guarded chats that share a project folder with another busy session wait their turn.
+  - If ChatGPT is closed, Limit Guard does not open it; it tells you and waits.
+  - **Settings → Continue → ChatGPT desktop chats**: `Continue automatically` (default),
+    `Only notify me` or `Off`. A chat's menu has **Open chat**.
 - **Loop guard**: at most 3 continues in a row (editable), a minimum gap between them, and a
   runaway brake that stops after three auto-continued turns that each ended within a minute.
 - **Reset credit auto-use (off by default)**: when enabled, spends one reset credit when the weekly
@@ -65,9 +78,10 @@ The data in the screenshots is made up. All screenshots, in light and dark mode,
 - Automatic updates from GitHub Releases (checksum-verified), an **Other Versions…** window to go
   back to an earlier release, and a changelog.
 
-Everything Limit Guard knows about your account comes from Codex's own local app-server, and the
-continue message is delivered through the same app-server — no screen reading, no typing into
-Terminal, no Automation or Accessibility permission.
+Everything Limit Guard knows about your account comes from Codex's own local app-server. A CLI
+continue is delivered through that app-server; a ChatGPT desktop continue is added to the chat's
+queue by the `codex app-server` bundled with ChatGPT. No screen reading, no typing into Terminal or
+ChatGPT, no Automation or Accessibility permission.
 
 ## Important notice
 
@@ -86,8 +100,9 @@ Shown on first run; nothing automatic happens until you accept it.
 
 Everything stays on your Mac. The app reads Codex's local session files only to detect stops and
 the conversation language; it never copies conversation text into its own files (the activity log
-stores only the continue text it sent), never reads `auth.json`, and sends nothing anywhere except
-Codex's own app-server and GitHub (update check and changelog). No analytics. See
+stores only the continue text it sent), never reads `auth.json`, never writes into `~/.codex`
+itself, and sends nothing anywhere except Codex's own app-server and GitHub (update check and
+changelog). ChatGPT chat names are only shown on screen. No analytics. See
 [SECURITY.md](SECURITY.md).
 
 ## Download
@@ -100,6 +115,8 @@ app to Applications. Releases are Developer ID signed and notarized.
 
 - macOS 14 Sonoma or later (Apple silicon or Intel)
 - [Codex CLI](https://github.com/openai/codex) signed in with ChatGPT (`codex login`)
+- For ChatGPT Desktop auto-continue only: the ChatGPT app installed as `/Applications/ChatGPT.app`,
+  with a version that supports the experimental queue API. CLI-only users are not affected.
 - To build: Xcode 16 or later, or just the Command Line Tools
 
 ## Building
@@ -124,7 +141,7 @@ Tests never call the real reset-credit endpoint; every spend path runs against a
 - **Phase 1 (v0.1.0)**: Codex CLI, delivery through the Codex app-server, English + Turkish.
 - **Phase 2**: more terminals and editors (iTerm2, Ghostty, VS Code, Cursor), and a keystroke
   fallback when the app-server is not reachable.
-- **Phase 3**: the Codex desktop app.
+- **Phase 3** (done): Codex chats in the ChatGPT desktop app.
 - **Phase 4**: other agents (Claude Code, OpenCode).
 - **Phase 5**: several accounts at once.
 

@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
+ChatGPT Desktop support is **experimental**: it relies on a Codex queue API that can change with
+any ChatGPT or Codex update.
+
+### Added
+
+- Codex chats of the ChatGPT desktop app: list and tick the chats to guard (popover and **All
+  chats…**), with **Open chat** in the chat menu.
+- Auto-continue for guarded desktop chats through Codex's experimental thread queue: the message is
+  added only after Codex says usage is allowed, ChatGPT is woken with a background link if it does
+  not pick it up in 20 s, and it is withdrawn after 120 s.
+- Chats that share a project folder with another busy session continue one at a time; the loop guard
+  applies to desktop chats too.
+- **Settings → Continue → ChatGPT desktop chats**: Continue automatically, Only notify me or Off,
+  and an optional "guard new chats automatically" (off). A closed ChatGPT is never launched.
+- ChatGPT desktop rows in Diagnostics. English and Turkish strings.
+
+### Changed
+
+- ChatGPT desktop continue is automatic by default, but no chat is guarded until you tick it.
+- **Cancel** on a countdown notification or in the menu now applies to that session only and ends
+  its current stop whatever it is waiting for (Terminal sessions included).
+- Automatic reset spending does not count ChatGPT desktop activity as Codex being in use.
+
+### Known limitations
+
+- The queue API is experimental; if ChatGPT does not support it, you are only notified. Still to be
+  verified before release: a second background wake-up run and a real usage limit.
+- A chat whose message was withdrawn by quitting, updating or restarting does not continue by
+  itself; continue it by hand.
+- Before going back to v0.1.1, quit the app normally; otherwise a queued message is no longer
+  watched.
+
 ## [0.1.1] - 2026-10-30
 
 ### Security
@@ -39,5 +73,6 @@ First release (Phase 1: Codex CLI).
 - Project documentation: README, SECURITY, CONTRIBUTING, AGENTS.
 - Project scaffold: SwiftPM and XcodeGen builds, string tables and CI.
 
+[0.2.0]: https://github.com/ercanatay/cybokron-limit-guard/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/ercanatay/cybokron-limit-guard/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ercanatay/cybokron-limit-guard/releases/tag/v0.1.0
