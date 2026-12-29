@@ -327,30 +327,57 @@ public final class Engine: ObservableObject {
             }
             return
         }
-        if let countdown, countdown.threadId != target.threadId { return }
-        countdown = nil
-        nextContinue = nil
-        nextAction = nil
-        folderWaits[target.threadId] = nil
-        state.settledStops[target.threadId] = target.turnId
-        saveState()
-        publishTabs()
-        appendActivity(ActivityEntry(
-            date: now, kind: .continueCancelled, threadId: target.threadId, text: target.text,
-            codexVersion: dependencies.codexVersion))
+        endStop(target)
     }
 
-    /// Cancels the continue of one session, wherever it stands: scheduled, counting down or still in a
-    /// ChatGPT desktop chat's queue. Never touches another session's.
+    /// Cancels the continue of one session, wherever it stands: scheduled, counting down, waiting for
+    /// something or still in a ChatGPT desktop chat's queue. The owner may press Cancel on a notification
+    /// whose countdown is over, so it counts whenever the session is still on a stop. Never touches another
+    /// session's.
     public func cancelContinue(threadId: String) {
         endFolderWait(threadId)
-        if nextContinue?.threadId == threadId {
-            cancelNextAction()
+        if let target = nextContinue, target.threadId == threadId {
+            endStop(target)
         } else if let pending = state.pendingDeliveries.first(where: { $0.threadId == threadId && $0.canBeCancelled }) {
             requestWithdrawal(pending.clientMessageId, .cancelled)
         } else if sendingThread == threadId, pendingWithdrawal(of: threadId) == nil {
             noteTooLateToCancel(threadId, target: nil)
+        } else if let stop = openStop(of: threadId) {
+            endStop(stop)
         }
+    }
+
+    /// The stop the session rests on, unless it is settled already. When the last scan failed, the one known
+    /// before counts.
+    private func openStop(of threadId: String) -> ContinueTarget? {
+        let turn: String
+        var text = ""
+        if let session = (sessions + desktopSessions).first(where: { $0.threadId == threadId }), session.rolloutStatus == .read {
+            guard case let .usageLimit(_, current) = session.lastStop, !session.userActivityAfterStop else { return nil }
+            turn = current
+            text = continueText(for: session)
+        } else {
+            guard let known = state.stops[threadId]?.turnId else { return nil }
+            turn = known
+        }
+        return state.settledStops[threadId] == turn ? nil : ContinueTarget(threadId: threadId, turnId: turn, text: text)
+    }
+
+    /// The owner cancelled: this stop is never continued on its own again.
+    private func endStop(_ target: ContinueTarget) {
+        if countdown?.threadId == target.threadId { countdown = nil }
+        if nextContinue?.threadId == target.threadId {
+            nextContinue = nil
+            nextAction = nil
+        }
+        folderWaits[target.threadId] = nil
+        state.settledStops[target.threadId] = target.turnId
+        saveState()
+        publishTabs()
+        publishDesktopThreads()
+        appendActivity(ActivityEntry(
+            date: now, kind: .continueCancelled, threadId: target.threadId, text: target.text.isEmpty ? nil : target.text,
+            codexVersion: dependencies.codexVersion))
     }
 
     /// The owner takes a waiting "Continue now" back. That is about the stop, so it isn't continued on its own
@@ -1617,10 +1644,14 @@ public final class Engine: ObservableObject {
             case let .countdown(seconds):
                 guard countdown == nil else { continue }
                 if session.host == .desktop {
-                    // It would end like the last one, in a failed read.
+                    // It would end like the last one, in a failed read. Shown until the next one, to be cancelled.
                     guard readError == nil else {
                         waitsForContinue = true
+                        if closed { continue }
                         wantAwake = true
+                        let check = PollSchedule.nextLimitsRead(
+                            after: lastReadAttemptAt ?? now, snapshot: read, stopResets: [], continuePending: true)
+                        if earliestWait.map({ check < $0.date }) ?? true { earliestWait = (check, next) }
                         continue
                     }
                     guard await isDesktopReady(session, turn: turn), countdown == nil, mayStillSend(id, turn: turn, to: target)
@@ -1982,6 +2013,8 @@ public final class Engine: ObservableObject {
     /// Logs the note and, when its toggle is on, hands it to the environment. `once` drops repeats.
     private func note(_ note: EngineNote, text: String? = nil, target: GuardTarget? = nil, detail: String? = nil, once key: String? = nil) async {
         if let key, !notedKeys.insert(key).inserted { return }
+        // The countdown's notification goes with it, so one that starts over has to be told again.
+        if note.endsCountdown, let id = note.threadId { countdownTold[id] = nil }
         appendActivity(ActivityEntry(
             date: now, kind: note.activityKind, threadId: note.threadId, tab: target?.activityLabel, text: text,
             detail: detail ?? note.detail, codexVersion: dependencies.codexVersion))
