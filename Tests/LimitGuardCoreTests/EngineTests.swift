@@ -1646,6 +1646,62 @@ struct EngineDesktopTests {
         #expect(h.writes.isEmpty)
     }
 
+    /// One notification when the limit is back: the chat's own, or the general one when no chat gives one.
+    @Test func limitBackIsToldOnceWithAWaitingDesktopChat() async throws {
+        let h = try DesktopHarness()
+        try h.put(.init(id: "chat"))
+        try h.put(.init(id: "tui", originator: "codex-tui"))
+        h.limits(closed)
+        await h.engine.tick()
+        h.engine.setDesktopGuarded("chat", true)
+        let before = h.notes.count
+        h.limits(open)
+        await h.run(for: 600)
+        #expect(Array(h.notes.dropFirst(before)) == [.desktopReady(threadId: "chat")])
+
+        // The chat was told about this stop already, so the next time the general one is back.
+        h.limits(closed)
+        await h.run(for: 600)
+        h.limits(open)
+        await h.run(for: 600)
+        #expect(Array(h.notes.dropFirst(before)) == [.desktopReady(threadId: "chat"), .limitIsBack])
+    }
+
+    @Test func limitBackIsGeneralWithoutAGuardedDesktopChat() async throws {
+        let h = try DesktopHarness()
+        try h.put(.init(id: "unguarded"))
+        try h.put(.init(id: "tui", originator: "codex-tui"))
+        try h.put(.init(id: "finished", stoppedAt: nil))
+        h.limits(closed)
+        await h.engine.tick()
+        h.engine.setDesktopGuarded("finished", true)
+        let before = h.notes.count
+        h.limits(open)
+        await h.run(for: 600)
+        #expect(Array(h.notes.dropFirst(before)) == [.limitIsBack])
+    }
+
+    /// The read that sees the limit back can come before the tick that tells the chat. If the chat is
+    /// unticked in between, the general notification is given after all.
+    @Test(arguments: [true, false])
+    func heldLimitBackIsNeverLost(unticked: Bool) async throws {
+        let h = try DesktopHarness()
+        try h.put(.init(id: "chat"))
+        h.limits(closed)
+        await h.engine.tick()
+        h.engine.setDesktopGuarded("chat", true)
+        let before = h.notes.count
+        h.limits(open)
+        _ = await h.engine.useReset(creditId: "none") // only reads: there is no such credit
+        #expect(h.engine.snapshot?.ordinaryUsageAllowed == true)
+        #expect(h.notes.count == before)
+
+        if unticked { h.engine.setDesktopGuarded("chat", false) }
+        await h.run(for: 600)
+        #expect(Array(h.notes.dropFirst(before)) == [unticked ? .limitIsBack : .desktopReady(threadId: "chat")])
+        #expect(h.writes.isEmpty)
+    }
+
     /// The gate must be a fresh answer: a failing read after an open one tells nothing.
     @Test func staleOpenGateDoesNotNotify() async throws {
         let h = try DesktopHarness()
