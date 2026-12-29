@@ -1,7 +1,7 @@
 # Screenshots
 
 English screenshots of Cybokron Limit Guard for the README, each in light and dark mode. The
-account, sessions, folders and history in them are made up (`ScreenshotFixture`); none of it comes
+account, sessions, ChatGPT chats, folders and history in them are made up (`ScreenshotFixture`); none of it comes
 from a real Codex account.
 
 | Scene | Light | Dark |

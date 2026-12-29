@@ -26,14 +26,32 @@ and the download of a release's disk image, which is checked against its publish
 SHA-256 and its code signature before it is installed).
 
 - It never reads `~/.codex/auth.json` or any other credential; sign-in state is judged from the
-  app-server's answers. It opens Codex's session database read-only and never writes into `~/.codex`.
+  app-server's answers. It opens Codex's session database read-only and never writes into `~/.codex`
+  itself (queueing a desktop message goes through Codex's app-server, described below).
 - It copies no conversation text into its own files; the activity log holds only the continue text
   it sent. No analytics, nothing about you or your sessions is sent anywhere.
-- It sends keystrokes to no one: a continue is a turn started in the intended conversation through
-  the app-server, and it asks for no Automation or Accessibility permission.
+- It sends keystrokes to no one and does no UI automation: it asks for no Automation or
+  Accessibility permission. A CLI continue is a turn started in the intended conversation through
+  the app-server. A ChatGPT desktop continue is a message added to that chat's queue through the
+  `codex app-server` bundled in `/Applications/ChatGPT.app` — the same Codex queue mechanism ChatGPT
+  itself uses. That queue API is experimental and may change.
+- ChatGPT chat names are only shown on screen; they are not written to the Activity log, the system
+  log or the Diagnostics report.
+- A desktop message is added only after Codex says usage is allowed. If ChatGPT has not picked it up
+  within 120 seconds it is withdrawn. Quitting tries to withdraw it; if the app was force-quit, the
+  next launch cleans it up.
 - A reset credit is used only when you press the button or turn on auto-use (off by default). Every
   use is written to a ledger before the call and carries an idempotency key, so a retry cannot spend
   a second credit; automatic use is limited to one per account every 7 days.
+
+## Known limitations
+
+- If both ChatGPT and Limit Guard quit within the 120 seconds and ChatGPT is opened first, a queued
+  message can still run.
+- Chats are held back only for other sessions in the *same* folder; nested folders count as
+  separate.
+- A queued message is not watched by v0.1.1 or earlier: quit the app normally before going back to
+  an older version.
 
 Of particular interest are issues that let another process, a crafted data file or a tampered
 update make the app send a message to a session or spend a reset credit that you did not intend.

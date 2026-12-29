@@ -2,7 +2,7 @@
 import Foundation
 
 /// Made-up data for the README screenshots (debug builds only, `-LGScreenshotScene`): one account
-/// snapshot, two Codex tabs, a few activity entries and 30 days of usage. Nothing here comes from a
+/// snapshot, two Codex tabs, two ChatGPT desktop chats, a few activity entries and 30 days of usage. Nothing here comes from a
 /// real account; every date is relative to `now`.
 public struct ScreenshotFixture: Sendable {
     public let now: Date
@@ -11,6 +11,8 @@ public struct ScreenshotFixture: Sendable {
 
     public static let guardedThread = "019a0000-0000-7000-8000-00000000a001"
     public static let waitingThread = "019a0000-0000-7000-8000-00000000a002"
+    public static let guardedDesktopThread = "019a0000-0000-7000-8000-00000000d001"
+    public static let waitingDesktopThread = "019a0000-0000-7000-8000-00000000d002"
     public static let creditTitle = "Full reset (Weekly + 5 hr)"
     public static let codexVersion = "codex-cli 0.50.0"
 
@@ -87,6 +89,18 @@ public struct ScreenshotFixture: Sendable {
         ]
     }
 
+    /// ChatGPT desktop chats: a guarded one that finished normally, and an unguarded one that stopped on
+    /// the limit.
+    public var desktopSessions: [SessionState] {
+        [
+            desktopSession(Self.guardedDesktopThread, folder: "shop", name: "Billing page refresh",
+                           stop: .none, activeAgo: 12 * 60),
+            desktopSession(Self.waitingDesktopThread, folder: "api", name: "API tests",
+                           stop: .usageLimit(at: now.addingTimeInterval(-3600), turnId: "\(Self.waitingDesktopThread)-turn-5"),
+                           activeAgo: 3600),
+        ]
+    }
+
     public var loadedThreadCwds: [String: String] {
         Dictionary(uniqueKeysWithValues: sessions.map { ($0.threadId, $0.cwd) })
     }
@@ -147,7 +161,10 @@ public struct ScreenshotFixture: Sendable {
     public var state: AppState {
         var state = AppState()
         state.guardedTabs = [GuardedTab(ref: guardedTab.ref, addedAt: now.addingTimeInterval(-5 * 3600))]
-        for session in sessions {
+        state.guardedDesktopThreads = [
+            GuardedDesktopThread(threadId: Self.guardedDesktopThread, addedAt: now.addingTimeInterval(-5 * 3600)),
+        ]
+        for session in sessions + desktopSessions {
             guard case let .usageLimit(at, turnId) = session.lastStop else { continue }
             state.stops[session.threadId] = StopInfo(turnId: turnId, isWeekly: false, resetsAt: at.addingTimeInterval(30 * 60))
         }
@@ -192,6 +209,18 @@ public struct ScreenshotFixture: Sendable {
             languageSample: "Please run the tests in this project and fix the failing ones.",
             seenClientMessageIds: [])
         state.title = title
+        return state
+    }
+
+    private func desktopSession(
+        _ id: String, folder: String, name: String, stop: StopKind, activeAgo: TimeInterval
+    ) -> SessionState {
+        var state = SessionState(
+            threadId: id, cwd: "\(home)/Projects/\(folder)", originator: "Codex Desktop", lastStop: stop,
+            userActivityAfterStop: false, lastActivityAt: now.addingTimeInterval(-activeAgo), lastTurnDurations: [420],
+            languageSample: "Please refresh this page and add tests.", seenClientMessageIds: [])
+        state.name = name
+        state.threadSource = "user"
         return state
     }
 
@@ -282,6 +311,9 @@ public struct ScreenshotSessions: SessionSource {
     let fixture: ScreenshotFixture
     public init(fixture: ScreenshotFixture) { self.fixture = fixture }
     public func scan(now: Date) async -> [SessionState] { fixture.sessions }
+    public func scanAll(now: Date, keeping kept: Set<String>) async throws -> SessionScan {
+        SessionScan(sessions: fixture.sessions + fixture.desktopSessions)
+    }
 }
 
 /// Maps the fixture's threads to their folders; a delivery is never sent anywhere.
