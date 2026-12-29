@@ -20,6 +20,7 @@ public actor AppServerClient {
     private let transportFactory: @Sendable () -> AppServerTransport
     private let clientName: String
     private let clientVersion: String
+    private let experimentalApi: Bool
     private let backoff: [Duration]
 
     private var transport: AppServerTransport?
@@ -34,15 +35,19 @@ public actor AppServerClient {
     private var lastExitStatus: Int32 = -1
     private var isShutDown = false
 
+    /// - Parameter experimentalApi: opt into the app-server's experimental methods and fields
+    ///   (needed for e.g. `thread/queue/*`). Off by default.
     public init(
         transportFactory: @escaping @Sendable () -> AppServerTransport,
         clientName: String,
         clientVersion: String,
+        experimentalApi: Bool = false,
         backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(30)]
     ) {
         self.transportFactory = transportFactory
         self.clientName = clientName
         self.clientVersion = clientVersion
+        self.experimentalApi = experimentalApi
         self.backoff = backoff.isEmpty ? [.zero] : backoff
     }
 
@@ -118,9 +123,10 @@ public actor AppServerClient {
     }
 
     private func performHandshake(deadline: ContinuousClock.Instant) async throws {
+        let capabilities: Any = experimentalApi ? ["experimentalApi": true] : NSNull()
         let params: [String: Any] = [
             "clientInfo": ["name": clientName, "title": NSNull(), "version": clientVersion],
-            "capabilities": NSNull(),
+            "capabilities": capabilities,
         ]
         let started = transport
         do {
