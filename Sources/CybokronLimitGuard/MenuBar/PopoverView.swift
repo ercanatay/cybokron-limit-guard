@@ -73,7 +73,7 @@ private struct EngineSections: View {
                 forecast: engine.forecast.weekly, forecastText: L10n.Chart.forecast,
                 clockTemplate: "EEEdMMMjmm", palette: palette)
             if let next = engine.nextAction {
-                NextActionView(action: next, tabs: engine.tabs, palette: palette) { engine.cancelNextAction() }
+                NextActionView(action: next, tabs: engine.tabs, desktopThreads: engine.desktopThreads, palette: palette) { engine.cancelNextAction() }
             }
             ResetCreditsView(engine: engine, model: model, isReadOnly: isReadOnly, palette: palette)
             GuardedTabsView(engine: engine, model: model, isReadOnly: isReadOnly, palette: palette, closePopover: closePopover)

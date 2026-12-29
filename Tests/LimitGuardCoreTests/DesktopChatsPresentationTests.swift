@@ -10,9 +10,11 @@ struct DesktopChatsPresentationTests {
 
     private func thread(
         _ id: String, name: String = "Chat", cwd: String? = "/work/app", guarded: Bool = false,
-        _ status: EngineDesktopThread.Status = .idle
+        _ status: EngineDesktopThread.Status = .idle, _ continueStatus: ContinueStatus? = nil
     ) -> EngineDesktopThread {
-        EngineDesktopThread(threadId: id, name: name, cwd: cwd, lastActivityAt: now, isGuarded: guarded, status: status)
+        EngineDesktopThread(
+            threadId: id, name: name, cwd: cwd, lastActivityAt: now, isGuarded: guarded, status: status,
+            continueStatus: continueStatus)
     }
 
     // MARK: - Rows
@@ -25,6 +27,17 @@ struct DesktopChatsPresentationTests {
         #expect(rows.map(\.state) == [.waitingGuarded, .waitingNotGuarded, .idle, .idle, .manualOnly, .manualOnly])
         #expect(rows.map(\.isGuarded) == [true, false, true, false, true, false])
         #expect(rows.map(\.id) == ["a", "b", "c", "d", "e", "f"])
+    }
+
+    /// Where the continue stands counts before the tick, except that an unticked chat is never "settled".
+    @Test func rowStatesFollowTheContinue() {
+        let statuses: [ContinueStatus] = [.queued, .confirming, .unconfirmed, .settled]
+        #expect(P.rows(threads: statuses.map { thread("a", guarded: true, .waiting, $0) }).map(\.state)
+            == [.queued, .confirming, .unconfirmed, .settled])
+        #expect(P.rows(threads: statuses.map { thread("a", .waiting, $0) }).map(\.state)
+            == [.queued, .confirming, .unconfirmed, .waitingNotGuarded])
+        // Once the chat goes on, the row says nothing about it.
+        #expect(P.rows(threads: [thread("a", guarded: true, .idle, .confirming)]).map(\.state) == [.idle])
     }
 
     @Test func folderIsShortenedOrMissing() {
@@ -68,13 +81,18 @@ struct DesktopChatsPresentationTests {
 
     private func note(
         _ state: DesktopChatRow.State = .waitingGuarded, _ mode: DesktopContinueMode = .automatic, back: Bool = false,
-        running: Bool = true, paused: Bool = false, autoContinue: Bool = true
+        supported: Bool? = true, running: Bool = true, paused: Bool = false, autoContinue: Bool = true
     ) -> P.Note {
-        P.note(state: state, mode: mode, limitIsBack: back, appIsRunning: running, paused: paused, autoContinue: autoContinue)
+        P.note(
+            state: state, mode: mode, isSupported: supported, limitIsBack: back, appIsRunning: running, paused: paused,
+            autoContinue: autoContinue)
     }
 
     @Test func automaticNoteSaysWhatHoldsTheContinue() {
         #expect(note() == .continuesAutomatically)
+        #expect(note(back: true) == .continuesAutomatically)
+        #expect(note(back: true, supported: nil) == .continuesAutomatically)
+        #expect(note(back: true, running: false) == .appClosed)
         #expect(note(running: false) == .appClosed)
         #expect(note(running: false, paused: true) == .pausedResumeContinues)
         #expect(note(paused: true, autoContinue: false) == .autoContinueOff)
@@ -86,10 +104,37 @@ struct DesktopChatsPresentationTests {
         #expect(note(.waitingGuarded, .notifyOnly, running: false, paused: true, autoContinue: false) == .notifyOnly)
     }
 
-    /// There is no delivery for desktop chats yet: once the limit is back the owner has to act.
-    @Test(arguments: [DesktopContinueMode.automatic, .notifyOnly])
-    func limitBackMeansContinueByHand(mode: DesktopContinueMode) {
-        #expect(note(.waitingGuarded, mode, back: true) == .manualOnly)
+    /// Nothing is sent in "notify only" or by a ChatGPT without a queue, so no row promises a continue.
+    @Test(arguments: [(DesktopContinueMode.notifyOnly, true), (.automatic, false)])
+    func withoutDeliveryTheOwnerContinuesByHand(mode: DesktopContinueMode, supported: Bool) {
+        #expect(note(.waitingGuarded, mode, supported: supported) == .notifyOnly)
+        #expect(note(.waitingGuarded, mode, back: true, supported: supported) == .manualOnly)
+        for state in [DesktopChatRow.State.waitingGuarded, .waitingNotGuarded, .settled, .unconfirmed] {
+            #expect(P.action(state: state, mode: mode, isSupported: supported, limitIsBack: true) == nil)
+        }
+        // What is still in the queue can be taken back all the same.
+        #expect(P.action(state: .queued, mode: mode, isSupported: supported, limitIsBack: true) == .cancel)
+    }
+
+    @Test func buttonFollowsTheState() {
+        func action(_ state: DesktopChatRow.State, back: Bool = true) -> P.Action? {
+            P.action(state: state, mode: .automatic, isSupported: nil, limitIsBack: back)
+        }
+        #expect(action(.waitingNotGuarded) == .continueNow)
+        #expect(action(.settled) == .continueNow)
+        #expect(action(.waitingGuarded) == .continueNow)
+        #expect(action(.waitingGuarded, back: false) == nil)
+        #expect(action(.unconfirmed) == .sendAgain)
+        for state in [DesktopChatRow.State.idle, .confirming, .manualOnly] { #expect(action(state) == nil) }
+    }
+
+    @Test func continueNotesAreTheSameInEveryMode() {
+        for mode in [DesktopContinueMode.automatic, .notifyOnly] {
+            #expect(note(.queued, mode) == .confirming)
+            #expect(note(.confirming, mode) == .confirming)
+            #expect(note(.unconfirmed, mode) == .unconfirmed)
+            #expect(note(.settled, mode) == .settled)
+        }
     }
 
     @Test func otherStatesDoNotDependOnTheMode() {
