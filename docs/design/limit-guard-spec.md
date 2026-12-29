@@ -446,12 +446,17 @@ failed limits read counts as a closed gate. The pending delivery is saved, then 
   mode takes back both. A cancel or an untick is final, also during a withdrawal that would resume. A
   cancelled "Continue now" that waits for its folder settles the stop, so nothing continues it on its own;
   turning desktop chats off drops such requests.
+- Cancel, in the menu or on a notification whose countdown is long over, always ends the session's current
+  stop, whatever it waits for (a readable limit, its folder, ChatGPT, another try, its turn). It never touches
+  another session, and each session has a countdown notification of its own.
 - The countdown is told again unless it starts over within 2 minutes of the last one, and after 10 minutes in
   any case. No countdown starts while the last limits read failed.
 - An add that failed and changed nothing is tried again after 30 s and 120 s, then given up.
 - Quitting withdraws first, for at most 3 s, and does not continue that stop again. A killed app can't; its
   next launch does. From the first moment of quitting a running tick sends and spends nothing, in a Terminal
-  neither.
+  neither. "Use Reset" is the exception: confirmed by the owner, it may still spend its credit (§8).
+- For the release notes: a chat whose message was withdrawn by quitting (updates and restarts included) stays
+  for the owner to continue, and going back to v0.1.1 with a message still queued leaves it unwatched.
 - A stop that was to be continued and got too old is said once and settled.
 - With ChatGPT uninstalled for an hour, its queue is forgotten.
 - A downgrade to a version without desktop delivery (v0.1.1) ignores a message that is still queued: quit
