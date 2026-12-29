@@ -35,7 +35,8 @@ phases extend it to other terminals/IDEs and other agents (§14).
   updates, downgrade).
 
 **Non-goals (Phase 1)**
-- iTerm2, Ghostty, Warp, VS Code/Cursor terminals, the Codex desktop app, Claude Code, OpenCode.
+- iTerm2, Ghostty, Warp, VS Code/Cursor terminals, the Codex desktop app (Phase 3, §9.2), Claude Code,
+  OpenCode.
 - Multiple Codex accounts at once (the app follows whatever account `codex` is logged into).
 - Buying credits, changing plans, or anything on chatgpt.com.
 
@@ -78,7 +79,8 @@ phases extend it to other terminals/IDEs and other agents (§14).
 - The Terminal TUI process (`tty ttys003`) does **not** write the rollout itself: it talks to a
   shared app-server daemon (`~/.codex/packages/app-server-daemon/…`, tty `??`). So
   *process → thread* is not directly observable; see §7.3 and Spike S2.
-- The ChatGPT/Codex desktop app runs its own `codex` processes with no tty — ignore them.
+- The ChatGPT/Codex desktop app runs its own `codex` processes with no tty. Terminal tab detection
+  ignores them; desktop chats are found by `originator` instead (Phase 3, §9.2).
 
 ## 4. The app at a glance
 
@@ -386,6 +388,35 @@ Rules:
   entitlement (hardened runtime); Accessibility only if the fallback is needed. The app explains
   each permission before macOS asks, and the popover shows a "Permission needed" row if denied.
 
+## 9.2 Phase 3: Codex chats in the ChatGPT desktop app
+
+Plan: `docs/superpowers/plans/2026-12-29-desktop-codex-auto-continue.md`. Measurements:
+`docs/design/limit-guard-spike.md`, "Phase 3 spikes".
+
+**Scope.** Local Codex chats of the ChatGPT app (`originator` `Codex Desktop` or
+`codex_work_desktop`), not archived, not subagents. Out of scope: other ChatGPT chats, Codex Cloud,
+remote hosts, and any UI scripting.
+
+**Selection.** The owner ticks chats by thread id; nothing is guarded by default. The §7 rules (gate,
+countdown, cancel, pause, loop guard, stop age, confirmation) apply unchanged.
+
+**Delivery: the per-thread queue (gate A, provisional).** The desktop app does not use the shared
+daemon, so §9.0 cannot reach its chats. Codex's own per-thread queue (`thread/queue/add`, experimental
+API) can: the desktop app's app-server polls it. Verified: a loaded chat starts within 10 s (S7); a chat
+that is not loaded starts after the wake link, without taking focus (S8, 1 of 2 runs); an item added
+while ChatGPT is closed can be withdrawn and does not run later (S9a). ChatGPT keeps a chat loaded for
+up to 3 hours after it leaves the screen (read from the app bundle).
+
+If the second S8 run fails, gate A′ applies. If queue support is missing, gate B applies (D42).
+
+| Gate | Behaviour |
+|---|---|
+| A | Queue the continue; if it is not picked up, open `codex://threads/wake/<id>` once |
+| A′ | Queue only for chats loaded in the app; otherwise withdraw and notify |
+| B | Notify only; "Open chat" opens `codex://threads/<id>` and the owner sends the message |
+
+No release before S8 repetition 2 and S10 (a real usage limit) have passed.
+
 ## 10. Settings
 
 General: Launch at login (`SMAppService.mainApp`, default on) · Show % in menu bar (on) ·
@@ -458,7 +489,7 @@ session for UI testing.
 P1.5 (right after v0.1.0 ships): landing page on cybokron.com (`/limit-guard/`, `/tr/limit-guard/`)
 in **English and Turkish only**, same pattern as the Dock Groups page (runbook: `cybokron-site`
 skill), download link to the latest GitHub release. Other languages later.
-P2: iTerm2 / Ghostty / VS Code & Cursor terminals (HostAdapter). P3: Codex desktop app.
+P2: iTerm2 / Ghostty / VS Code & Cursor terminals (HostAdapter). P3: Codex desktop app (§9.2).
 P4: Claude Code, OpenCode (AgentAdapter). P5: multiple accounts.
 Later candidates (from research, not scheduled): `/goal` threads in `usageLimited` state;
 phone notifications (ntfy / Pushover); optional continue after connection/overload errors
@@ -529,3 +560,12 @@ Our differentiators: auto-continue + credit management + loop guards in one nati
 | D32 | Auto-spend guard: max one automatic spend per account every 7 days; `AutoSpendMarker {accountId, spentAt}` written before consume (auto only), kept on any outcome (replaces the `resetsAt`-keyed marker) | builder |
 | D33 | No "LG" letters anywhere (confusable with the LG brand): menu-bar item is a gauge SF Symbol, app icon is a shield + gauge needle | owner |
 | D34 | Subagent threads (`threads.source` contains "subagent") are excluded from scanning; a parent's continue resumes them | builder |
+| D35 | Desktop chats are continued through Codex's per-thread queue, never through UI automation. S7, S8 (1 of 2) and S9a passed; the fallback is notify only (gate B, §9.2) | owner |
+| D36 | A desktop guard is keyed by thread id and survives relaunches; nothing is guarded by default | owner |
+| D37 | Nothing is queued before the gate opens; an item not picked up within 120 s is withdrawn (S9a passed) | owner |
+| D38 | If the chat's queue already holds a message, nothing is added; the owner is told | owner |
+| D39 | A closed ChatGPT app is not launched; the owner is told and the chat waits | owner |
+| D40 | Automatic reset spending ignores desktop activity | owner |
+| D41 | A desktop chat is shown by `threads.name`, else its folder; the first message is never shown | owner |
+| D42 | Without queue support the app falls back to notify only | owner |
+| D43 | Guarded chats in the same folder continue one at a time | owner |
