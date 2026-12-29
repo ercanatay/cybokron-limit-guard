@@ -187,7 +187,10 @@ Settings → General → **Run Diagnostics**, and automatically when something f
 version), signed in with ChatGPT, app-server daemon reachable, `rateLimits/read` decodes,
 notifications allowed, **approval policy**:
 warns when Codex's `approval_policy` is interactive ("an unattended continue will stop at the
-first approval prompt"), and Keep-awake assertion state. Copy-to-clipboard report (no secrets).
+first approval prompt"), and Keep-awake assertion state. A separate ChatGPT desktop section (§9.2):
+installed, running, app and bundled Codex version, queue support (yes / no / not known yet, as the
+Engine found it) and the desktop continue setting; it sends ChatGPT nothing and never holds chat
+names, thread ids or paths. Copy-to-clipboard report (no secrets).
 
 ### 4.4 Empty and error states
 Shown in the popover status line with a one-line fix: Codex not found (link to set the path) ·

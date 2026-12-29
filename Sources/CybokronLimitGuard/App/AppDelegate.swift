@@ -13,7 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updater = AutoUpdater()
     private lazy var updateWindow = UpdateWindowController(updater: updater)
     private lazy var aboutWindow = AboutWindowController()
-    private lazy var diagnosticsWindow = DiagnosticsWindowController()
+    private lazy var diagnosticsWindow = DiagnosticsWindowController(
+        desktopQueueSupport: { [weak self] in self?.engineHost.engine?.desktopQueueSupport }
+    )
     private lazy var activityWindow = ActivityWindowController(
         load: { (try? ActivityLog(url: AppPaths.activityURL).entries()) ?? [] },
         clear: { try? ActivityLog(url: AppPaths.activityURL).clear() }

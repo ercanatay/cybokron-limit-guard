@@ -5,9 +5,10 @@ import SwiftUI
 /// Runs the diagnostics and lists the results with a button that copies the report.
 @MainActor
 final class DiagnosticsWindowController: NSWindowController {
-    private let model = DiagnosticsModel()
+    private let model: DiagnosticsModel
 
-    init() {
+    init(desktopQueueSupport: @escaping @MainActor () -> Bool?) {
+        model = DiagnosticsModel(desktopQueueSupport: desktopQueueSupport)
         let hostingController = NSHostingController(rootView: DiagnosticsView(model: model))
         hostingController.sizingOptions = [.preferredContentSize]
         let window = NSWindow(contentViewController: hostingController)
@@ -40,12 +41,17 @@ final class DiagnosticsWindowController: NSWindowController {
 private final class DiagnosticsModel: ObservableObject {
     @Published var items: [DiagnosticItem] = []
     @Published var running = false
+    private let desktopQueueSupport: @MainActor () -> Bool?
+
+    init(desktopQueueSupport: @escaping @MainActor () -> Bool?) {
+        self.desktopQueueSupport = desktopQueueSupport
+    }
 
     func run() {
         guard !running else { return }
         running = true
         Task {
-            let result = await Diagnostics.run()
+            let result = await Diagnostics.run(desktopQueueSupport: desktopQueueSupport())
             items = result
             running = false
         }
@@ -69,6 +75,11 @@ private struct DiagnosticsView: View {
                 }
             }
             ForEach(model.items, id: \.id) { item in
+                if item.id == model.items.first(where: { $0.id.isDesktop })?.id {
+                    Text(DiagnosticsCore.desktopSectionTitle)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.status.symbol)
                         .foregroundStyle(color(item.status))

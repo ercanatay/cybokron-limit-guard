@@ -22,8 +22,13 @@ struct AppEngineEnvironment: EngineEnvironment {
         await keepAwake.set(on)
     }
 
-    @MainActor
     func desktopApp() async -> DesktopAppStatus {
+        await Self.chatGPTStatus()
+    }
+
+    /// Also used by the diagnostics.
+    @MainActor
+    static func chatGPTStatus() -> DesktopAppStatus {
         ChatGPTApp.status(
             isRunning: { id in
                 NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
