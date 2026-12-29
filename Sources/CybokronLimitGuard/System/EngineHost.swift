@@ -123,6 +123,9 @@ final class EngineHost {
         }
     }
 
+    /// The part of quitting that can't wait: nothing is sent from here on, and that is saved.
+    func beginTermination() { engine?.beginTermination() }
+
     /// Quitting has to wait for `prepareForTermination`.
     var hasQueuedMessages: Bool { engine?.hasQueuedMessages ?? false }
 

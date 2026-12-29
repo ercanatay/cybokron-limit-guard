@@ -2678,6 +2678,20 @@ struct EngineDesktopDeliveryTests {
         #expect(try h.state().pendingDeliveries.isEmpty && h.state().settledStops.isEmpty)
     }
 
+    /// All that needs no waiting is on disk when `beginTermination` returns, for a process that ends there.
+    @Test func quittingIsSavedAtOnce() async throws {
+        let (h, delivery) = try await harness()
+        h.engine.beginTermination()
+        #expect(try pending(h).withdrawal == .quit)
+        #expect(delivery.withdrawals.value.isEmpty)
+        h.clock.advance(by: 5)
+        h.relaunch()
+        await h.engine.bootstrap()
+        #expect(delivery.queues.value["chat"]?.isEmpty == true)
+        await h.run(for: 600)
+        #expect(h.sent == ["chat"])
+    }
+
     @Test func quitWithNothingQueuedIsImmediate() async throws {
         let (h, delivery) = try await harness(countdown: 10)
         #expect(!h.engine.hasQueuedMessages)
@@ -2741,7 +2755,8 @@ struct EngineDesktopDeliveryTests {
         default: try h.startTurn("chat")
         }
         await step(h, 30)
-        #expect(h.desktop("chat")?.continueStatus == nil)
+        // A cancel or an untick is about the whole stop.
+        #expect(h.desktop("chat")?.continueStatus == (["cancel", "untick"].contains(how) ? .settled : nil))
         try h.endTurn("busy", limit: false)
         await h.run(for: 300)
         #expect(delivery.enqueueCalls.value == 0)
@@ -3065,6 +3080,269 @@ struct EngineDesktopDeliveryTests {
         let attempts = delivery.withdrawals.value.count
         await h.run(for: 86_400, step: 1800)
         #expect(delivery.withdrawals.value.count == attempts)
+    }
+
+    /// The Terminal session and the reset credit of a tick that was still waiting for the limits when the app
+    /// began to quit. The withdrawal is slow, so the process lives on for a while.
+    @Test(arguments: ["terminal", "credit"])
+    func quitStopsARunningTick(what: String) async throws {
+        let delivery = FakeDesktopDelivery()
+        let h = try DesktopHarness(settings: acceptedSettings { $0.countdownSeconds = 10 }, desktop: delivery)
+        try h.put(.init(id: "chat", cwd: "/q"))
+        try h.put(.init(id: "tui", stoppedAt: t0.addingTimeInterval(-60), originator: "codex-tui", updatedAt: t0.addingTimeInterval(-60)))
+        h.limits(open)
+        if what == "terminal" {
+            h.env.tabs.value = [tab()]
+            h.loaded(["tui"])
+            h.engine.setGuarded(ref(), true)
+        }
+        await h.engine.tick()
+        await h.engine.continueNow(threadId: "chat")
+        var answer = open
+        if what == "credit" {
+            h.settings.value.autoSpendEnabled = true
+            answer = limitsJSON(allowed: true, five: 40, weekly: 98, credits: [("c1", nil)])
+            h.account.script(consumeMethod, result: #"{"outcome":"reset"}"#)
+        }
+        h.account.script(limitsMethod, result: answer, delay: .milliseconds(300))
+        delivery.duringWithdraw.value = { try? await Task.sleep(for: .milliseconds(700)) }
+        h.clock.advance(by: what == "terminal" ? 10 : 70)
+        let running = Task { await h.engine.tick() }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(h.writes.isEmpty)
+        #expect(await h.engine.prepareForTermination(timeout: .seconds(10)))
+        await running.value
+        #expect(h.writes.isEmpty)
+        #expect(try h.state().autoSpend == nil)
+        #expect(try h.state().pendingDeliveries.map(\.threadId) == ["chat"])
+
+        // Without the quit both happen, so this test looks at the right moment.
+        h.relaunch()
+        h.limits(answer)
+        await h.run(for: 60, step: 10)
+        #expect(h.writes == [what == "terminal" ? "turn/start" : consumeMethod])
+    }
+
+    // MARK: Every countdown can be cancelled
+
+    /// What ended the countdown lasted an hour: the next one is news, as its Cancel is all the owner gets.
+    @Test(arguments: ["folder", "untick", "auto-continue", "mode", "read fails"])
+    func laterCountdownIsToldAgain(ended: String) async throws {
+        let (h, delivery) = try await harness(countdown: 10)
+        #expect(h.countdowns == 1)
+        switch ended {
+        case "folder":
+            try h.put(.init(id: "busy", stoppedAt: nil, updatedAt: h.clock.now))
+            try h.startTurn("busy")
+        case "untick": h.engine.setDesktopGuarded("chat", false)
+        case "auto-continue": h.settings.value.autoContinue = false
+        case "mode": h.settings.value.desktopMode = .notifyOnly
+        default: h.account.scriptError(limitsMethod, code: -32000, message: "boom")
+        }
+        await step(h, 10)
+        for _ in 0..<6 {
+            h.clock.advance(by: 600)
+            if ended == "folder" { try h.startTurn("busy", turn: "b") }
+            await h.engine.tick()
+        }
+        #expect(h.countdowns == 1)
+        #expect(delivery.enqueueCalls.value == 0)
+        switch ended {
+        case "folder": try h.endTurn("busy", turn: "b", limit: false)
+        case "untick": h.engine.setDesktopGuarded("chat", true)
+        case "auto-continue": h.settings.value.autoContinue = true
+        case "mode": h.settings.value.desktopMode = .automatic
+        default: h.limits(open)
+        }
+        await h.run(for: 90, step: 10)
+        #expect(h.countdowns == 2)
+        #expect(h.sent == ["chat"])
+    }
+
+    /// Every other read fails for a while: the owner isn't told every time, but not only an hour ago either.
+    @Test func flakyReadsTellTheCountdownNowAndThen() async throws {
+        let (h, delivery) = try await harness(countdown: 10)
+        for _ in 0..<60 {
+            h.account.scriptError(limitsMethod, code: -32000, message: "boom")
+            await step(h, 10)
+            h.limits(open)
+            await step(h, 60)
+        }
+        #expect(delivery.enqueueCalls.value == 0)
+        #expect((4...12).contains(h.countdowns))
+    }
+
+    // MARK: Send again while the folder is in use
+
+    /// The unconfirmed message must not make its own "Send again" disappear. It goes out once, with the same
+    /// id (D24), whether the folder is in use or not.
+    @Test(arguments: [true, false])
+    func sendAgainWaitsForTheFolder(busy: Bool) async throws {
+        let (h, delivery) = try await harness()
+        let id = delivery.added.value[0].clientMessageId
+        // Taken and never confirmed.
+        delivery.queues.value = [:]
+        await h.run(for: 300)
+        #expect(h.desktop("chat")?.continueStatus == .unconfirmed)
+        if busy {
+            try h.put(.init(id: "busy", stoppedAt: nil, updatedAt: h.clock.now))
+            try h.startTurn("busy")
+        }
+        await step(h, 10)
+        await h.engine.continueNow(threadId: "chat")
+        if busy {
+            #expect(h.desktop("chat")?.continueStatus == .waitingForFolder)
+            await h.run(for: 120)
+            #expect(h.desktop("chat")?.continueStatus == .waitingForFolder)
+            #expect(h.sent.count == 1)
+            try h.endTurn("busy", limit: false)
+            await step(h, 30)
+        }
+        #expect(delivery.added.value.map(\.clientMessageId) == [id, id])
+        #expect(try h.state().pendingDeliveries.map(\.clientMessageId) == [id])
+        try h.pickUp("chat")
+        await h.run(for: 900)
+        #expect(h.sent.count == 2)
+        #expect(h.notes.filter { $0 == .continueSent(threadId: "chat") }.count == 1)
+    }
+
+    /// The first message turns up after all while its "Send again" waits: nothing is sent twice.
+    @Test func waitingSendAgainEndsWhenTheFirstOneIsConfirmed() async throws {
+        let (h, delivery) = try await harness()
+        delivery.queues.value = [:]
+        await h.run(for: 300)
+        try h.put(.init(id: "busy", stoppedAt: nil, updatedAt: h.clock.now))
+        try h.startTurn("busy")
+        await step(h, 10)
+        await h.engine.continueNow(threadId: "chat")
+        try h.startTurn("chat", clientId: delivery.added.value[0].clientMessageId)
+        await step(h, 30)
+        try h.endTurn("busy", limit: false)
+        await h.run(for: 600)
+        #expect(h.sent.count == 1)
+        #expect(h.notes.contains(.continueSent(threadId: "chat")))
+    }
+
+    /// The owner has queued something of their own meanwhile: ours isn't added again, and one that still
+    /// waits among them is taken back (D38).
+    @Test(arguments: [true, false])
+    func sendAgainNextToTheOwnersMessage(oursStillWaits: Bool) async throws {
+        let (h, delivery) = try await harness()
+        let ours = try #require(delivery.queues.value["chat"]?.first)
+        delivery.queues.value = [:]
+        await h.run(for: 300)
+        delivery.queues.value["chat"] = (oursStillWaits ? [ours] : []) + [.init(id: "owner", clientId: nil)]
+        await h.engine.continueNow(threadId: "chat")
+        // At once: ChatGPT would send it after the owner's.
+        #expect(delivery.queues.value["chat"] == [.init(id: "owner", clientId: nil)])
+        await h.run(for: 60, step: 10)
+        #expect(h.sent.count == 1)
+        #expect(delivery.queues.value["chat"] == [.init(id: "owner", clientId: nil)])
+        #expect(h.skips() == [Self.queueBusy])
+    }
+
+    // MARK: Requests that wait end with what they wait for
+
+    /// Turned off while the request waits for the folder: it is gone, also when the chats are on again.
+    @Test(arguments: [DesktopContinueMode.off, .notifyOnly])
+    func turningChatsOffDropsWaitingRequests(mode: DesktopContinueMode) async throws {
+        let delivery = FakeDesktopDelivery()
+        let h = try DesktopHarness(settings: acceptedSettings { $0.countdownSeconds = 0 }, desktop: delivery)
+        try h.put(.init(id: "chat", stoppedAt: t0.addingTimeInterval(-60), updatedAt: t0.addingTimeInterval(-60)))
+        try h.put(.init(id: "busy", stoppedAt: nil))
+        try h.startTurn("busy")
+        h.limits(open)
+        await h.engine.tick()
+        await h.engine.continueNow(threadId: "chat")
+        h.settings.value.desktopMode = mode
+        await h.run(for: 60)
+        try h.endTurn("busy", limit: false)
+        h.settings.value.desktopMode = .automatic
+        await h.run(for: 600)
+        #expect(delivery.enqueueCalls.value == 0)
+        #expect(h.desktop("chat")?.continueStatus == nil)
+    }
+
+    /// Cancel means this stop, not only the request: a ticked chat isn't continued on its own afterwards.
+    @Test(arguments: ["cancel", "untick"])
+    func cancelledRequestEndsTheAutomaticContinueToo(how: String) async throws {
+        let (h, delivery) = try await harness(limits: closed)
+        try h.put(.init(id: "busy", stoppedAt: nil))
+        try h.startTurn("busy")
+        h.limits(open)
+        await h.engine.continueNow(threadId: "chat")
+        #expect(h.desktop("chat")?.continueStatus == .waitingForFolder)
+        if how == "cancel" {
+            h.engine.cancelContinue(threadId: "chat")
+        } else {
+            h.engine.setDesktopGuarded("chat", false)
+            h.engine.setDesktopGuarded("chat", true)
+        }
+        #expect(h.desktop("chat")?.continueStatus == .settled)
+        try h.endTurn("busy", limit: false)
+        await h.run(for: 600)
+        #expect(delivery.enqueueCalls.value == 0)
+        // The next stop is another matter.
+        try h.put(.init(id: "chat", stoppedAt: h.clock.now, turn: "turn-2"))
+        await h.run(for: 60)
+        #expect(h.sent == ["chat"])
+    }
+
+    // MARK: The last look before the add
+
+    /// The chat can't be read when the countdown ends: nothing is sent on what was known before, and the stop
+    /// isn't given up.
+    @Test(arguments: ["rollout", "index"])
+    func unreadableChatIsNotSentTo(what: String) async throws {
+        let (h, delivery) = try await harness(countdown: 10)
+        let good = try Data(contentsOf: h.index)
+        if what == "rollout" {
+            try h.put(.init(id: "chat", compressed: true))
+        } else {
+            try Data(String(repeating: "not a database ", count: 100).utf8).write(to: h.index)
+        }
+        await step(h, 10)
+        await h.run(for: 60)
+        #expect(delivery.enqueueCalls.value == 0)
+        #expect(h.skips().isEmpty)
+        if what == "rollout" { try h.put(.init(id: "chat")) } else { try good.write(to: h.index) }
+        await h.run(for: 90, step: 10)
+        #expect(h.sent == ["chat"])
+    }
+
+    /// The chat ran into the limit once more during the countdown: that one gets its own countdown.
+    @Test func newerStopIsNotContinuedByAnOldCountdown() async throws {
+        let (h, delivery) = try await harness(countdown: 10)
+        h.clock.advance(by: 10)
+        try h.put(.init(id: "chat", stoppedAt: h.clock.now, turn: "turn-2"))
+        await h.engine.tick()
+        #expect(delivery.enqueueCalls.value == 0)
+        #expect(h.skips() == ["The session changed during the countdown."])
+        #expect(h.countdowns == 2)
+        await step(h, 10)
+        #expect(h.sent == ["chat"])
+    }
+
+    /// ChatGPT is missing while it is updated, again and again, or lies where the delivery doesn't look. Only
+    /// one that stays uninstalled is given up.
+    @Test func updatedOrMovedChatGPTIsNotForgotten() async throws {
+        let (h, delivery) = try await harness()
+        for _ in 0..<3 {
+            h.env.app.value = .notInstalled
+            delivery.withdrawError.value = DesktopQueueError.appNotFound
+            await h.run(for: 2400)
+            h.env.app.value = .running
+            delivery.withdrawError.value = DesktopQueueError.outcomeUnknown("lost")
+            await h.run(for: 900)
+        }
+        h.env.app.value = .notRunning
+        delivery.withdrawError.value = DesktopQueueError.appNotFound
+        await h.run(for: 7200)
+        #expect(try h.state().pendingDeliveries.count == 1)
+        #expect(h.skips().isEmpty)
+        delivery.withdrawError.value = nil
+        await h.run(for: 600)
+        #expect(delivery.queues.value["chat"]?.isEmpty == true)
     }
 
     // MARK: Several chats

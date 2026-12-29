@@ -17,6 +17,10 @@ enum DesktopQueuePolicy {
     static let runningMaxSilence: TimeInterval = 30 * 60
     /// After an add that changed nothing, the wait before each further try; then the stop is given up.
     static let retryDelays: [TimeInterval] = [30, 120]
+    /// A countdown that starts over this soon after the last one is the same to the owner…
+    static let countdownRepeat: TimeInterval = 120
+    /// …but for no longer than this, or a message could go out long after the only notification.
+    static let countdownSilence: TimeInterval = 600
     /// How long ChatGPT must be gone before its queue is forgotten; an update replaces it within minutes.
     static let forgetAfterUninstall: TimeInterval = 3600
 
