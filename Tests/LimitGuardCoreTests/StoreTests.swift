@@ -287,6 +287,16 @@ struct DesktopStoreTests {
         }
     }
 
+    /// Nor a host from a newer version: the message then counts as a Terminal one, which is never queued.
+    @Test func unknownHostStillLoads() throws {
+        let json = #"{"schemaVersion":1,"paused":true,"pendingDeliveries":[{"threadId":"d1","clientMessageId":"019B6A52-3C1E-7D40-9F2A-5B8C7E61D034","text":"go","sentAt":"2026-12-29T10:00:00Z","host":"iterm"}]}"#
+        try withStore(AppState.self, json: json) { store in
+            let state = try #require(try store.load())
+            #expect(state.paused)
+            #expect(state.pendingDeliveries.map(\.host) == [.terminal])
+        }
+    }
+
     @Test func newChatGuardingIsOffByDefault() throws {
         try withStore(Settings.self, json: #"{"schemaVersion":1,"guardNewTabsAutomatically":true}"#) { store in
             for settings in [Settings(), try #require(try store.load())] {

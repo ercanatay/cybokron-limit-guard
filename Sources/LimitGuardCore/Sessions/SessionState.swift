@@ -24,6 +24,11 @@ public enum SessionHost: String, Codable, Sendable {
         default: return nil
         }
     }
+
+    /// An unknown value must not make the whole state file unusable.
+    public init(from decoder: Decoder) throws {
+        self = SessionHost(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .terminal
+    }
 }
 
 /// Whether a thread's rollout could be read.
