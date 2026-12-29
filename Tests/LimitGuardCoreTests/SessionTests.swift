@@ -430,6 +430,262 @@ struct SessionTests {
     }
 }
 
+/// ChatGPT desktop threads, scanned from made-up index databases and rollouts.
+@Suite("Desktop sessions")
+struct DesktopSessionTests {
+    private static let now = Date(timeIntervalSince1970: 1_793_000_000)
+
+    private struct Row {
+        var id: String
+        var path: String
+        var originator: String? = "codex_work_desktop"
+        var cwd = "/Users/tester/projects/shop"
+        var title = "Please fix the payment page, it is broken since Monday"
+        var name: String?
+        var source = "vscode"
+        var threadSource: String? = "user"
+        var archived = false
+        var createdAt: Int64 = 1_792_990_000
+    }
+
+    /// The `threads` columns this app reads, plus `name`, `thread_source` and `created_at` unless left out.
+    private func makeIndex(in dir: TemporaryDirectory, without missing: Set<String> = [], _ rows: [Row]) throws -> ThreadIndex {
+        let url = dir.url.appending(path: "state_5.sqlite")
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        #expect(sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        func quoted(_ value: String?) -> String {
+            value.map { "'" + $0.replacingOccurrences(of: "'", with: "''") + "'" } ?? "NULL"
+        }
+        let updated = Int64(Self.now.timeIntervalSince1970) - 3_600
+        let columns: [(name: String, type: String, value: (Row) -> String)] = [
+            ("id", "TEXT PRIMARY KEY", { quoted($0.id) }),
+            ("rollout_path", "TEXT NOT NULL", { quoted($0.path) }),
+            ("created_at", "INTEGER NOT NULL", { String($0.createdAt) }),
+            ("updated_at", "INTEGER NOT NULL", { _ in String(updated) }),
+            ("source", "TEXT NOT NULL", { quoted($0.source) }),
+            ("cwd", "TEXT NOT NULL", { quoted($0.cwd) }),
+            ("title", "TEXT NOT NULL", { quoted($0.title) }),
+            ("archived", "INTEGER NOT NULL DEFAULT 0", { $0.archived ? "1" : "0" }),
+            ("originator", "TEXT", { quoted($0.originator) }),
+            ("updated_at_ms", "INTEGER", { _ in String(updated * 1000) }),
+            ("thread_source", "TEXT", { quoted($0.threadSource) }),
+            ("name", "TEXT", { quoted($0.name) }),
+        ].filter { !missing.contains($0.0) }
+        var sql = "CREATE TABLE threads (" + columns.map { "\($0.name) \($0.type)" }.joined(separator: ", ") + ");"
+        for row in rows {
+            sql += "INSERT INTO threads VALUES (" + columns.map { $0.value(row) }.joined(separator: ", ") + ");"
+        }
+        #expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        return ThreadIndex(databaseURL: url)
+    }
+
+    /// A rollout whose last turn hit the usage limit; returns its path.
+    private func makeRollout(in dir: TemporaryDirectory, _ name: String, originator: String) throws -> String {
+        let url = dir.url.appending(path: name)
+        let lines = [
+            #"{"timestamp":"2026-10-26T10:00:00.000Z","type":"session_meta","payload":{"id":"x","cwd":"/w","originator":"\#(originator)","cli_version":"0.179.0"}}"#,
+            #"{"timestamp":"2026-10-26T10:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}"#,
+            #"{"timestamp":"2026-10-26T10:00:01.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix the payment page"}]}}"#,
+            #"{"timestamp":"2026-10-26T11:00:00.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","error":{"codex_error_info":"usage_limit_exceeded"}}}"#,
+        ]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
+        return url.path
+    }
+
+    private func isLimitStop(_ state: SessionState?) -> Bool {
+        if case .usageLimit(_, "t1")? = state?.lastStop { return true } else { return false }
+    }
+
+    @Test func hostComesFromTheOriginator() {
+        #expect(SessionHost(originator: "codex-tui") == .terminal)
+        #expect(SessionHost(originator: "codex_work_desktop") == .desktop)
+        #expect(SessionHost(originator: "Codex Desktop") == .desktop)
+        #expect(SessionHost(originator: "codex_exec") == nil)
+        #expect(SessionHost(originator: nil) == nil)
+    }
+
+    @Test func desktopOriginatorsAreScannedAsDesktop() async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let desktop = try makeRollout(in: dir, "desktop.jsonl", originator: "codex_work_desktop")
+        let tui = try makeRollout(in: dir, "tui.jsonl", originator: "codex-tui")
+        let index = try makeIndex(in: dir, [
+            Row(id: "new", path: desktop, name: "Payment page"),
+            Row(id: "old", path: desktop, originator: "Codex Desktop"),
+            Row(id: "tui", path: tui, originator: "codex-tui", title: "Terminal title", name: "Terminal name"),
+            Row(id: "exec", path: desktop, originator: "codex_exec"),
+        ])
+        let scanner = SessionScanner(index: index, reader: RolloutReader())
+        let scan = try await scanner.scanAll(now: Self.now)
+        #expect(Dictionary(uniqueKeysWithValues: scan.sessions.map { ($0.threadId, $0.host) })
+            == ["new": .desktop, "old": .desktop, "tui": .terminal])
+        #expect(scan.unidentifiedThreadIds.isEmpty)
+        let new = try #require(scan.sessions.first { $0.threadId == "new" })
+        #expect(isLimitStop(new) && new.rolloutStatus == .read)
+        #expect(new.name == "Payment page")
+        #expect(new.languageSample == "fix the payment page")
+        #expect(new.threadSource == "user")
+        #expect(new.createdAt == Date(timeIntervalSince1970: 1_792_990_000))
+
+        // The Terminal-only scan the engine uses is unaffected, and agrees with the full one.
+        let terminal = await scanner.scan(now: Self.now)
+        #expect(terminal == scan.sessions.filter { $0.host == .terminal })
+        #expect(terminal.map(\.title) == ["Terminal title"] && terminal[0].name == nil)
+    }
+
+    @Test func nullOriginatorFallsBackToSessionMeta() async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let index = try makeIndex(in: dir, [
+            Row(id: "desktop", path: try makeRollout(in: dir, "a.jsonl", originator: "Codex Desktop"), originator: nil),
+            Row(id: "tui", path: try makeRollout(in: dir, "b.jsonl", originator: "codex-tui"), originator: nil),
+            Row(id: "exec", path: try makeRollout(in: dir, "c.jsonl", originator: "codex_exec"), originator: nil),
+        ])
+        let scan = try await SessionScanner(index: index, reader: RolloutReader()).scanAll(now: Self.now)
+        #expect(Dictionary(uniqueKeysWithValues: scan.sessions.map { ($0.threadId, $0.host) })
+            == ["desktop": .desktop, "tui": .terminal])
+        #expect(scan.sessions.first { $0.threadId == "desktop" }?.title == nil)
+    }
+
+    @Test(arguments: [["name"], ["thread_source"], ["created_at"], ["name", "thread_source", "created_at"]])
+    func missingNameColumnStillScansTerminal(missing: [String]) async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let index = try makeIndex(in: dir, without: Set(missing), [
+            Row(id: "tui", path: try makeRollout(in: dir, "a.jsonl", originator: "codex-tui"), originator: "codex-tui"),
+            Row(id: "desktop", path: try makeRollout(in: dir, "b.jsonl", originator: "codex_work_desktop"), name: "Payment page"),
+        ])
+        let scanner = SessionScanner(index: index, reader: RolloutReader())
+        let terminal = await scanner.scan(now: Self.now)
+        #expect(terminal.map(\.threadId) == ["tui"] && isLimitStop(terminal.first))
+        let desktop = try #require(try await scanner.scanAll(now: Self.now).sessions.first { $0.host == .desktop })
+        #expect(desktop.name == (missing.contains("name") ? "shop" : "Payment page"))
+        #expect((desktop.threadSource == nil) == missing.contains("thread_source"))
+        #expect((desktop.createdAt == nil) == missing.contains("created_at"))
+    }
+
+    @Test func desktopSubagentAndArchivedAreExcluded() async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let path = try makeRollout(in: dir, "a.jsonl", originator: "codex_work_desktop")
+        let index = try makeIndex(in: dir, [
+            Row(id: "kept", path: path),
+            Row(id: "archived", path: path, archived: true),
+            Row(id: "by-source", path: path, source: #"{"subagent":{"thread_spawn":{"parent_thread_id":"kept"}}}"#, threadSource: nil),
+            Row(id: "by-thread-source", path: path, threadSource: "subagent"),
+            Row(id: "unreadable-child", path: "/nonexistent/a.jsonl", threadSource: "subagent"),
+        ])
+        let scan = try await SessionScanner(index: index, reader: RolloutReader()).scanAll(now: Self.now)
+        #expect(scan == SessionScan(sessions: scan.sessions.filter { $0.threadId == "kept" }))
+        #expect(scan.sessions.count == 1)
+    }
+
+    @Test func firstMessageTitleIsNeverUsedAsName() async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let path = try makeRollout(in: dir, "a.jsonl", originator: "codex_work_desktop")
+        let index = try makeIndex(in: dir, [
+            Row(id: "null", path: path),
+            Row(id: "blank", path: path, name: " \n\t"),
+            Row(id: "root", path: path, cwd: "/"),
+            Row(id: "multiline", path: path, name: "  Payment\npage \u{7}\r\n work "),
+            Row(id: "long", path: path, name: String(repeating: "ş", count: 61)),
+            Row(id: "exact", path: path, name: String(repeating: "a", count: 60)),
+        ])
+        let sessions = try await SessionScanner(index: index, reader: RolloutReader()).scanAll(now: Self.now).sessions
+        #expect(sessions.allSatisfy { $0.title == nil })
+        #expect(Dictionary(uniqueKeysWithValues: sessions.map { ($0.threadId, $0.name) }) == [
+            "null": "shop", "blank": "shop", "root": "Codex", "multiline": "Payment page work",
+            "long": String(repeating: "ş", count: 59) + "…", "exact": String(repeating: "a", count: 60),
+        ])
+        #expect(SessionName.make(name: nil, cwd: "") == "Codex")
+    }
+
+    @Test func compressedRolloutIsReportedNotDropped() async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let compressed = dir.url.appending(path: "old.jsonl").path
+        try Data([0x28, 0xB5, 0x2F, 0xFD, 0x00]).write(to: URL(fileURLWithPath: compressed + ".zst"))
+        let index = try makeIndex(in: dir, [
+            Row(id: "compressed", path: compressed, name: "Old chat"),
+            Row(id: "missing", path: dir.url.appending(path: "gone.jsonl").path),
+            Row(id: "no-originator", path: compressed, originator: nil),
+            Row(id: "tui", path: compressed, originator: "codex-tui"),
+        ])
+        let scanner = SessionScanner(index: index, reader: RolloutReader())
+        let scan = try await scanner.scanAll(now: Self.now)
+        #expect(Dictionary(uniqueKeysWithValues: scan.sessions.map { ($0.threadId, $0.rolloutStatus) })
+            == ["compressed": .compressed, "missing": .unreadable])
+        let old = try #require(scan.sessions.first { $0.threadId == "compressed" })
+        #expect(old.host == .desktop && old.name == "Old chat" && old.lastStop == .none)
+        #expect(scan.unidentifiedThreadIds == ["no-originator"])
+        // Terminal threads without a readable rollout are left out, as before.
+        #expect(await scanner.scan(now: Self.now).isEmpty)
+    }
+
+    @Test func unchangedRolloutIsNotReadAgain() async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let changing = try makeRollout(in: dir, "changing.jsonl", originator: "codex_work_desktop")
+        let index = try makeIndex(in: dir, [
+            Row(id: "changing", path: changing),
+            Row(id: "tui", path: try makeRollout(in: dir, "tui.jsonl", originator: "codex-tui"), originator: "codex-tui"),
+        ])
+        let reads = Counter()
+        let reader = RolloutReader()
+        let scanner = SessionScanner(index: index, reader: reader, readTail: { url in
+            reads.add(url.lastPathComponent)
+            return try reader.tailEvents(of: url)
+        }, readUserMessages: { try reader.recentUserMessages(of: $0) })
+
+        let first = try await scanner.scanAll(now: Self.now)
+        #expect(reads.values.sorted() == ["changing.jsonl", "tui.jsonl"])
+        #expect(try await scanner.scanAll(now: Self.now) == first)
+        _ = await scanner.scan(now: Self.now) // the Terminal-only scan shares the cache
+        #expect(try await scanner.scanAll(now: Self.now) == first)
+        #expect(reads.values.count == 2)
+
+        // Growth is seen at once, and only the grown file is read.
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: changing))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((#"{"timestamp":"2026-10-26T12:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}"# + "\n").utf8))
+        try handle.close()
+        let grown = try await scanner.scanAll(now: Self.now)
+        #expect(grown.sessions.first { $0.threadId == "changing" }?.userActivityAfterStop == true)
+        #expect(reads.values.count == 3 && reads.values.last == "changing.jsonl")
+
+        // The same size with another modification time is a change too.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: changing)
+        #expect(try await scanner.scanAll(now: Self.now) == grown)
+        #expect(reads.values.count == 4)
+
+        // A rollout compressed since the last scan is reported, not served from the cache.
+        try FileManager.default.moveItem(atPath: changing, toPath: changing + ".zst")
+        let after = try await scanner.scanAll(now: Self.now)
+        #expect(after.sessions.first { $0.threadId == "changing" }?.rolloutStatus == .compressed)
+    }
+
+    @Test func failedIndexReadIsNotAnEmptyScan() async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let empty = SessionScanner(index: try makeIndex(in: dir, []), reader: RolloutReader())
+        #expect(try await empty.scanAll(now: Self.now) == SessionScan(sessions: []))
+
+        let missing = dir.url.appending(path: "state_9.sqlite")
+        let garbage = dir.url.appending(path: "state_8.sqlite")
+        try Data(String(repeating: "not a database ", count: 100).utf8).write(to: garbage)
+        let noTable = dir.url.appending(path: "state_7.sqlite")
+        try Data().write(to: noTable) // SQLite reads an empty file as a database without tables
+        for url in [missing, garbage, noTable] {
+            let scanner = SessionScanner(index: ThreadIndex(databaseURL: url), reader: RolloutReader())
+            await #expect(throws: ThreadIndexError.self, "\(url.lastPathComponent)") { try await scanner.scanAll(now: Self.now) }
+            #expect(await scanner.scan(now: Self.now).isEmpty)
+        }
+        #expect(!FileManager.default.fileExists(atPath: missing.path))
+    }
+}
+
 /// Records calls from the scanner's injected reader.
 private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
