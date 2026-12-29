@@ -74,3 +74,46 @@ struct ChatGPTAppTests {
         #expect(Set(NotificationAction.allCases.map(\.category)).count == NotificationAction.allCases.count)
     }
 }
+
+@Suite("Notification identifiers")
+struct NotificationIdentifierTests {
+    /// The notification center as the app uses it: a note removes the countdown it ends, then is added.
+    private func shown(_ notes: [EngineNote]) -> [EngineNote] {
+        var center: [(id: String, note: EngineNote)] = []
+        for (index, note) in notes.enumerated() {
+            if let ended = note.endedCountdownIdentifier { center.removeAll { $0.id == ended } }
+            let id = note.notificationIdentifier ?? "other-\(index)"
+            center.removeAll { $0.id == id }
+            center.append((id, note))
+        }
+        return center.map(\.note)
+    }
+
+    private static func ending(_ id: String) -> [EngineNote] {
+        [.continueSent(threadId: id), .continueSkipped(threadId: id, reason: "r"), .unconfirmed(threadId: id),
+         .loopStopped(threadId: id), .runawayStopped(threadId: id), .desktopClosed(threadId: id)]
+    }
+
+    @Test func aSessionEndsOnlyItsOwnCountdown() {
+        let a = EngineNote.continueCountdown(threadId: "a", seconds: 10), b = EngineNote.continueCountdown(threadId: "b", seconds: 10)
+        #expect(shown([a, b]) == [a, b])
+        for note in Self.ending("b") {
+            #expect(shown([a, b, note]) == [a, note])
+            #expect(shown([b, a, note]) == [a, note])
+        }
+        for note in Self.ending("a") { #expect(shown([a, note]) == [note]) }
+    }
+
+    @Test func aCountdownReplacesTheSessionsLastOne() {
+        let first = EngineNote.continueCountdown(threadId: "a", seconds: 10), again = EngineNote.continueCountdown(threadId: "a", seconds: 5)
+        #expect(shown([first, again]) == [again])
+    }
+
+    @Test func otherNotesLeaveCountdownsAlone() {
+        let countdown = EngineNote.continueCountdown(threadId: "a", seconds: 10)
+        for note in [EngineNote.limitReached, .limitIsBack, .desktopReady(threadId: "a"), .readOnly("r")] {
+            #expect(note.notificationIdentifier == nil && note.endedCountdownIdentifier == nil)
+            #expect(shown([countdown, note]) == [countdown, note])
+        }
+    }
+}

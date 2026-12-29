@@ -3345,6 +3345,230 @@ struct EngineDesktopDeliveryTests {
         #expect(delivery.queues.value["chat"]?.isEmpty == true)
     }
 
+    // MARK: Cancel always counts
+
+    /// The countdown was told, but it ended without a send and starts over later, maybe without being told
+    /// again. A Cancel in between, on the notification or in the menu, is about the stop: nothing is sent.
+    @Test(arguments: ["notification", "menu"], [0, 10, 25, 55])
+    func cancelAfterAFailedReadCounts(from: String, gap: Int) async throws {
+        let (h, delivery) = try await harness(countdown: 10)
+        h.account.scriptError(limitsMethod, code: -32000, message: "boom")
+        await step(h, 10)
+        if gap > 0 { await step(h, TimeInterval(gap)) }
+        if from == "menu" {
+            // What is cancelled there has to be shown.
+            guard case .continueAt(_, threadId: "chat", _) = h.engine.nextAction?.kind else {
+                Issue.record("nothing to cancel: \(String(describing: h.engine.nextAction))")
+                return
+            }
+            h.engine.cancelNextAction()
+        } else {
+            h.engine.cancelContinue(threadId: "chat")
+        }
+        #expect(h.engine.nextAction == nil)
+        #expect(h.desktop("chat")?.continueStatus == .settled)
+        #expect(try h.activity().filter { $0.kind == .continueCancelled }.map(\.text) == ["devam et"])
+        // Pressed twice, logged once.
+        h.engine.cancelContinue(threadId: "chat")
+        h.limits(open)
+        await h.run(for: 300, step: 10)
+        h.relaunch()
+        await h.run(for: 300)
+        #expect(h.countdowns == 1)
+        #expect(delivery.enqueueCalls.value == 0)
+        #expect(try h.activity().filter { $0.kind == .continueCancelled }.count == 1)
+        // The next stop is continued.
+        try h.put(.init(id: "chat", stoppedAt: h.clock.now, turn: "turn-2"))
+        await h.run(for: 60, step: 10)
+        #expect(h.sent == ["chat"])
+    }
+
+    /// The same while the chat waits for its folder, for ChatGPT or until it can be read again.
+    @Test(arguments: ["folder", "closed", "index", "rollout"])
+    func cancelWhileSomethingIsInTheWayCounts(what: String) async throws {
+        let (h, delivery) = try await harness(countdown: 10)
+        let good = try Data(contentsOf: h.index)
+        switch what {
+        case "folder":
+            try h.put(.init(id: "busy", stoppedAt: nil, updatedAt: h.clock.now))
+            try h.startTurn("busy")
+        case "closed": h.env.app.value = .notRunning
+        case "rollout": try h.put(.init(id: "chat", compressed: true))
+        default: try Data(String(repeating: "not a database ", count: 100).utf8).write(to: h.index)
+        }
+        await step(h, 10)
+        h.engine.cancelContinue(threadId: "chat")
+        #expect(try h.state().settledStops == ["chat": "turn-1"])
+        await step(h, 30)
+        switch what {
+        case "folder": try h.endTurn("busy", limit: false)
+        case "closed": h.env.app.value = .running
+        case "rollout": try h.put(.init(id: "chat"))
+        default: try good.write(to: h.index)
+        }
+        await h.run(for: 300, step: 10)
+        #expect(h.countdowns == 1)
+        #expect(delivery.enqueueCalls.value == 0)
+        #expect(try h.activity().filter { $0.kind == .continueCancelled }.count == 1)
+    }
+
+    /// The add failed, and the next chat's countdown runs meanwhile. Each Cancel ends its own chat only.
+    @Test func cancelBetweenTriesLeavesTheOtherChatAlone() async throws {
+        let (h, delivery) = try await harness([
+            .init(id: "chat"),
+            .init(id: "other", stoppedAt: t0.addingTimeInterval(-60), cwd: "/q", updatedAt: t0.addingTimeInterval(-60)),
+        ], countdown: 10)
+        #expect(h.notes.contains(.continueCountdown(threadId: "chat", seconds: 10)))
+        delivery.enqueueError.value = DesktopQueueError.failed("no")
+        await step(h, 10)
+        delivery.enqueueError.value = nil
+        guard case .countdown(_, threadId: "other", _) = h.engine.nextAction?.kind else {
+            Issue.record("unexpected \(String(describing: h.engine.nextAction))")
+            return
+        }
+        let shown = h.engine.nextAction
+        h.engine.cancelContinue(threadId: "chat")
+        #expect(h.engine.nextAction == shown)
+        await h.run(for: 30, step: 10)
+        #expect(h.sent == ["other"])
+        try h.pickUp("other")
+        await h.run(for: 600)
+        #expect(h.sent == ["other"])
+        #expect(h.countdowns == 2)
+    }
+
+    /// Nothing to end: the chat isn't on a stop, or this one is over already.
+    @Test func cancelWithoutAStopChangesNothing() async throws {
+        let (h, _) = try await harness(countdown: 10)
+        try h.put(.init(id: "done", stoppedAt: nil))
+        await step(h, 5)
+        h.engine.cancelContinue(threadId: "done")
+        h.engine.cancelContinue(threadId: "unknown")
+        #expect(try h.state().settledStops.isEmpty)
+        #expect(try !h.activity().contains { $0.kind == .continueCancelled })
+        await step(h, 5)
+        #expect(h.sent == ["chat"])
+    }
+
+    // MARK: When a countdown is told again
+
+    /// It ended at 10 s in a failed read. Up to two minutes later it is still the same one to the owner.
+    @Test(arguments: [(70, 1), (130, 1), (190, 2), (310, 2)])
+    func countdownIsToldAgainAfterTwoMinutes(readsAgainAt: Int, told: Int) async throws {
+        let (h, _) = try await harness(countdown: 10)
+        h.account.scriptError(limitsMethod, code: -32000, message: "boom")
+        await step(h, 10)
+        for second in stride(from: 70, through: readsAgainAt, by: 60) {
+            #expect(h.countdowns == 1)
+            if second == readsAgainAt { h.limits(open) }
+            await step(h, 60)
+        }
+        #expect(h.countdowns == told)
+        await step(h, 10)
+        #expect(h.sent == ["chat"])
+    }
+
+    /// Something else than a failed read ended it, if only for a moment: the next one is news at once.
+    @Test(arguments: ["folder", "closed", "untick", "auto-continue", "mode", "pause", "gate", "skip"])
+    func interruptedCountdownIsToldAgainAtOnce(by: String) async throws {
+        let (h, _) = try await harness(countdown: 10)
+        switch by {
+        case "folder":
+            try h.put(.init(id: "busy", stoppedAt: nil, updatedAt: h.clock.now))
+            try h.startTurn("busy")
+        case "closed": h.env.app.value = .notRunning
+        case "untick": h.engine.setDesktopGuarded("chat", false)
+        case "auto-continue": h.settings.value.autoContinue = false
+        case "mode": h.settings.value.desktopMode = .notifyOnly
+        case "pause": h.engine.pause(true)
+        case "gate": h.limits(closed)
+        default: h.account.scriptError(limitsMethod, code: -32000, message: "boom")
+        }
+        await step(h, 10)
+        // Its notification takes the countdown's place, so that has to come back.
+        if by == "skip" { await h.engine.continueNow(threadId: "chat") }
+        #expect(h.countdowns == 1)
+        switch by {
+        case "folder": try h.endTurn("busy", limit: false)
+        case "closed": h.env.app.value = .running
+        case "untick": h.engine.setDesktopGuarded("chat", true)
+        case "auto-continue": h.settings.value.autoContinue = true
+        case "mode": h.settings.value.desktopMode = .automatic
+        case "pause": h.engine.pause(false)
+        default: h.limits(open)
+        }
+        await h.run(for: 80, step: 10)
+        #expect(h.countdowns == 2)
+        #expect(h.sent == ["chat"])
+    }
+
+    // MARK: Odd moments
+
+    /// The folder is free, but the limits can't be read just then: the request goes on waiting.
+    @Test func requestSurvivesAFailedReadWhenTheFolderIsFree() async throws {
+        let delivery = FakeDesktopDelivery()
+        let h = try DesktopHarness(desktop: delivery)
+        try h.put(.init(id: "chat", stoppedAt: t0.addingTimeInterval(-60), updatedAt: t0.addingTimeInterval(-60)))
+        try h.put(.init(id: "busy", stoppedAt: nil))
+        try h.startTurn("busy")
+        h.limits(open)
+        await h.engine.tick()
+        await h.engine.continueNow(threadId: "chat")
+        h.account.scriptError(limitsMethod, code: -32000, message: "boom")
+        try h.endTurn("busy", limit: false)
+        await h.run(for: 60)
+        #expect(delivery.enqueueCalls.value == 0)
+        #expect(h.skips().isEmpty)
+        #expect(h.desktop("chat")?.continueStatus == .waitingForFolder)
+        h.limits(open)
+        await step(h, 30)
+        #expect(h.sent == ["chat"])
+    }
+
+    /// The folder stays in use for more than a day, which a weekly stop can last. The unconfirmed message is
+    /// kept for that long, or its "Send again" would go out with another id (D24).
+    @Test func sendAgainKeepsItsIdForAsLongAsItWaits() async throws {
+        let (h, delivery) = try await harness(
+            limits: limitsJSON(allowed: false, five: 10, weekly: 100, weeklyResets: t0.addingTimeInterval(4 * 86_400)))
+        h.limits(open)
+        await h.run(for: 60, step: 10)
+        let id = try #require(delivery.added.value.first?.clientMessageId)
+        delivery.queues.value = [:]
+        await h.run(for: 300)
+        try h.put(.init(id: "busy", stoppedAt: nil, updatedAt: h.clock.now))
+        try h.startTurn("busy")
+        await step(h, 10)
+        #expect(h.desktop("chat")?.continueStatus == .unconfirmed)
+        await h.engine.continueNow(threadId: "chat")
+        for index in 0..<150 {
+            h.clock.advance(by: 600)
+            try h.startTurn("busy", turn: "b\(index)")
+            await h.engine.tick()
+        }
+        try h.endTurn("busy", turn: "b149", limit: false)
+        await step(h, 30)
+        #expect(delivery.added.value.map(\.clientMessageId) == [id, id])
+    }
+
+    /// The tick and the quit ask for the same removal. The second answer, "no longer there", doesn't mean
+    /// that ChatGPT took the message.
+    @Test func quitWhileATickWithdraws() async throws {
+        let (h, delivery) = try await harness()
+        h.limits(closed)
+        // Neither is answered before both have asked; the limit is only for a test that fails.
+        let withdrawals = delivery.withdrawals
+        delivery.duringWithdraw.value = {
+            for _ in 0..<2000 where withdrawals.value.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        h.clock.advance(by: 40)
+        let running = Task { await h.engine.tick() }
+        while withdrawals.value.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        _ = await h.engine.prepareForTermination(timeout: .seconds(10))
+        await running.value
+        #expect(withdrawals.value.count == 2)
+        #expect(try pending(h).withdrawnAt != nil && pending(h).leftQueueAt == nil)
+    }
+
     // MARK: Several chats
 
     @Test func sameFolderChatsContinueOneAtATime() async throws {
