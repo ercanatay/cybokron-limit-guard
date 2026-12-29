@@ -1,5 +1,26 @@
 import Foundation
 
+/// Where a continue goes.
+public enum GuardTarget: Hashable, Sendable {
+    /// A Terminal tab: the Codex process in it.
+    case terminal(TabRef)
+    /// A ChatGPT desktop chat: the thread itself.
+    case desktop(threadId: String)
+
+    var tab: TabRef? {
+        if case let .terminal(tab) = self { return tab }
+        return nil
+    }
+
+    /// The `tab` of an activity entry.
+    var activityLabel: String {
+        switch self {
+        case let .terminal(tab): return tab.tty
+        case .desktop: return "ChatGPT"
+        }
+    }
+}
+
 /// What the Engine tells the owner. Every note is logged in Activity; a notification is shown when
 /// its `Settings.notify` toggle is on.
 public enum EngineNote: Equatable, Sendable {
