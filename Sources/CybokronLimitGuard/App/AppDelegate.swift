@@ -106,7 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// calls `NSApp.terminate` must not do it from the main queue (a `Task`, `DispatchQueue.main`), which
     /// stands still during "later"; use `RunLoop.main.perform`.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard secondCopyHandoff == nil, !isTerminating, engineHost.hasQueuedMessages else { return .terminateNow }
+        guard secondCopyHandoff == nil, !isTerminating else { return .terminateNow }
+        // Right here, not in the task: should that never run, the next launch still knows what to take back.
+        engineHost.beginTermination()
+        guard engineHost.hasQueuedMessages else { return .terminateNow }
         isTerminating = true
         Task { @MainActor in
             await engineHost.prepareForTermination(timeout: .milliseconds(2500))
