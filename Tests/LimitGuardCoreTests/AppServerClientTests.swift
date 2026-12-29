@@ -39,6 +39,34 @@ struct AppServerClientTests {
         #expect(fake.wasStarted)
     }
 
+    /// The first line a client sends, i.e. its `initialize` request.
+    private func initializeLine(experimentalApi: Bool?) async throws -> String {
+        let fake = FakeAppServer()
+        fake.script("a")
+        let client = if let experimentalApi {
+            AppServerClient(
+                transportFactory: { fake }, clientName: "cybokron-limit-guard", clientVersion: "0.1.0",
+                experimentalApi: experimentalApi)
+        } else {
+            AppServerClient(transportFactory: { fake }, clientName: "cybokron-limit-guard", clientVersion: "0.1.0")
+        }
+        _ = try await client.request("a", timeout: .seconds(2))
+        return try #require(fake.sentLines.first)
+    }
+
+    @Test func defaultHandshakeIsUnchanged() async throws {
+        let expected = #"{"id":1,"method":"initialize","params":{"capabilities":null,"# +
+            #""clientInfo":{"name":"cybokron-limit-guard","title":null,"version":"0.1.0"}}}"#
+        #expect(try await initializeLine(experimentalApi: nil) == expected)
+        #expect(try await initializeLine(experimentalApi: false) == expected)
+    }
+
+    @Test func experimentalHandshakeSendsCapability() async throws {
+        let expected = #"{"id":1,"method":"initialize","params":{"capabilities":{"experimentalApi":true},"# +
+            #""clientInfo":{"name":"cybokron-limit-guard","title":null,"version":"0.1.0"}}}"#
+        #expect(try await initializeLine(experimentalApi: true) == expected)
+    }
+
     @Test func handshakeHappensOnlyOncePerTransport() async throws {
         let fake = FakeAppServer()
         fake.script("a")
