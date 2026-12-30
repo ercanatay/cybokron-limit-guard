@@ -7,12 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **Settings → Continue** now labels which rules apply to Codex CLI in Terminal and which to ChatGPT
-  Desktop Codex tab chats; normal ChatGPT chats are not supported.
-
-## [0.2.0] - 2026-12-29
+## [0.2.0] - 2026-12-30
 
 ChatGPT Desktop support is **experimental**: it relies on a Codex queue API that can change with
 any ChatGPT or Codex update.
@@ -26,12 +21,15 @@ any ChatGPT or Codex update.
   not pick it up in 20 s, and it is withdrawn after 120 s.
 - Chats that share a project folder with another busy session continue one at a time; the loop guard
   applies to desktop chats too.
-- **Settings → Continue → ChatGPT desktop chats**: Continue automatically, Only notify me or Off,
-  and an optional "guard new chats automatically" (off). A closed ChatGPT is never launched.
+- **Settings → Continue → ChatGPT Desktop → Codex tab chats → Continue mode**: Continue automatically,
+  Only notify me or Off, and an optional "guard new chats automatically" (off). A closed ChatGPT is
+  never launched.
 - ChatGPT desktop rows in Diagnostics. English and Turkish strings.
 
 ### Changed
 
+- **Settings → Continue** now labels which rules apply to Codex CLI in Terminal and which to ChatGPT
+  Desktop Codex tab chats; normal ChatGPT chats are not supported.
 - ChatGPT desktop continue is automatic by default, but no chat is guarded until you tick it.
 - **Cancel** on a countdown notification or in the menu now applies to that session only and ends
   its current stop whatever it is waiting for (Terminal sessions included).
@@ -39,8 +37,9 @@ any ChatGPT or Codex update.
 
 ### Known limitations
 
-- The queue API is experimental; if ChatGPT does not support it, you are only notified. Still to be
-  verified before release: a real usage limit.
+- The queue API is experimental; if ChatGPT does not support it, you are only notified. End-to-end
+  auto-continue after a real usage-limit stop has not yet been observed live; live queue checks (open
+  chat, non-loaded chat with wake, withdrawal) and the automated tests passed.
 - A chat whose message was withdrawn by quitting, updating or restarting does not continue by
   itself; continue it by hand.
 - Before going back to v0.1.1, quit the app normally; otherwise a queued message is no longer
