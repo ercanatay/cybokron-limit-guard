@@ -287,7 +287,11 @@
 "settings.continue.desktop.off" = "Off";
 "settings.continue.desktop.notifyOnly" = "Only notify me";
 "settings.continue.desktop.automatic" = "Continue automatically";
-"settings.continue.desktop.mode" = "ChatGPT desktop chats";
+"settings.continue.desktop.mode" = "Continue mode";
+"settings.continue.general.header" = "Codex auto-continue (Terminal + ChatGPT desktop)";
+"settings.continue.general.footer" = "These rules apply to Codex CLI sessions in Terminal and to Codex chats in the ChatGPT app. Choose guarded tabs and chats from the menu.";
+"settings.continue.desktop.header" = "ChatGPT Desktop → Codex tab chats";
+"settings.continue.desktop.footer" = "Only Codex chats in the ChatGPT app. Normal ChatGPT chats aren't supported. Codex CLI sessions in Terminal are listed under Codex sessions → Terminal.";
 "settings.resets.autoUse" = "Use a reset credit when the weekly limit is almost used up";
 "settings.resets.autoUseCaption" = "At most one automatic reset per account every 7 days. Only while Codex is in use.";
 "settings.resets.thresholdLabel" = "When the weekly limit reaches";

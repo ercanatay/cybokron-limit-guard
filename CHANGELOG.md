@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Settings → Continue** now labels which rules apply to Codex CLI in Terminal and which to ChatGPT
+  Desktop Codex tab chats; normal ChatGPT chats are not supported.
+
 ## [0.2.0] - 2026-12-29
 
 ChatGPT Desktop support is **experimental**: it relies on a Codex queue API that can change with

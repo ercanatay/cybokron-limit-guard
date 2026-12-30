@@ -282,7 +282,11 @@
 "settings.continue.desktop.off" = "Kapalı";
 "settings.continue.desktop.notifyOnly" = "Yalnızca bana bildir";
 "settings.continue.desktop.automatic" = "Otomatik olarak devam et";
-"settings.continue.desktop.mode" = "ChatGPT masaüstü sohbetleri";
+"settings.continue.desktop.mode" = "Devam modu";
+"settings.continue.general.header" = "Codex otomatik devam (Terminal + ChatGPT masaüstü)";
+"settings.continue.general.footer" = "Bu kurallar Terminal'deki Codex CLI oturumları ve ChatGPT uygulamasındaki Codex sohbetleri için geçerlidir. Korunacak sekmeleri ve sohbetleri menüden seçin.";
+"settings.continue.desktop.header" = "ChatGPT masaüstü → Codex sekmesi sohbetleri";
+"settings.continue.desktop.footer" = "Yalnızca ChatGPT uygulamasındaki Codex sohbetleri. Normal ChatGPT sohbetleri desteklenmez. Terminal'deki Codex CLI oturumları, Codex oturumları → Terminal altında listelenir.";
 "settings.resets.autoUse" = "Haftalık limit neredeyse tükendiğinde bir sıfırlama hakkı kullan";
 "settings.resets.autoUseCaption" = "Hesap başına 7 günde en fazla bir otomatik sıfırlama. Yalnızca Codex kullanılırken.";
 "settings.resets.thresholdLabel" = "Haftalık limit şu orana ulaştığında";
