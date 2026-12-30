@@ -60,8 +60,9 @@ The data in the screenshots is made up. All screenshots, in light and dark mode,
     seconds it is withdrawn.
   - Guarded chats that share a project folder with another busy session wait their turn.
   - If ChatGPT is closed, Limit Guard does not open it; it tells you and waits.
-  - **Settings → Continue → ChatGPT desktop chats**: `Continue automatically` (default),
-    `Only notify me` or `Off`. A chat's menu has **Open chat**.
+  - **Settings → Continue → ChatGPT Desktop → Codex tab chats → Continue mode**:
+    `Continue automatically` (default), `Only notify me` or `Off`. A chat's menu has **Open chat**.
+    Normal ChatGPT chats aren't supported.
 - **Loop guard**: at most 3 continues in a row (editable), a minimum gap between them, and a
   runaway brake that stops after three auto-continued turns that each ended within a minute.
 - **Reset credit auto-use (off by default)**: when enabled, spends one reset credit when the weekly
