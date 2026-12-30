@@ -32,6 +32,12 @@ struct ContinueSettingsView: View {
                         ),
                         in: SettingsLimits.minGapMinutes
                     )
+                } header: {
+                    Text(L10n.Settings.Continue.generalHeader)
+                } footer: {
+                    Text(L10n.Settings.Continue.generalFooter)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section {
@@ -42,10 +48,15 @@ struct ContinueSettingsView: View {
                     }
                     Toggle(L10n.Settings.Continue.desktopGuardNew, isOn: model.guardNewDesktopThreads)
                         .disabled(model.settings.desktopMode == .off)
+                } header: {
+                    Text(L10n.Settings.Continue.desktopHeader)
                 } footer: {
-                    Text(L10n.Settings.Continue.desktopGuardNewHelp)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L10n.Settings.Continue.desktopGuardNewHelp)
+                        Text(L10n.Settings.Continue.desktopFooter)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
 
                 Section {

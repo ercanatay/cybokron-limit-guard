@@ -89,6 +89,15 @@ extension L10n.Settings {
     }
 
     enum Continue {
+        static var generalHeader: String {
+            tr("settings.continue.general.header", "Codex auto-continue (Terminal + ChatGPT desktop)")
+        }
+        static var generalFooter: String {
+            tr(
+                "settings.continue.general.footer",
+                "These rules apply to Codex CLI sessions in Terminal and to Codex chats in the ChatGPT app. Choose guarded tabs and chats from the menu."
+            )
+        }
         static var autoContinue: String { tr("settings.continue.auto", "Continue automatically when the limit is back") }
         static func countdown(_ seconds: Int) -> String {
             tr("settings.continue.countdown", "Countdown before sending: %ld s", seconds)
@@ -99,7 +108,14 @@ extension L10n.Settings {
         static func minGap(_ minutes: Int) -> String {
             tr("settings.continue.minGap", "Minimum gap between continues: %ld min", minutes)
         }
-        static var desktopMode: String { tr("settings.continue.desktop.mode", "ChatGPT desktop chats") }
+        static var desktopHeader: String { tr("settings.continue.desktop.header", "ChatGPT Desktop → Codex tab chats") }
+        static var desktopFooter: String {
+            tr(
+                "settings.continue.desktop.footer",
+                "Only Codex chats in the ChatGPT app. Normal ChatGPT chats aren't supported. Codex CLI sessions in Terminal are listed under Codex sessions → Terminal."
+            )
+        }
+        static var desktopMode: String { tr("settings.continue.desktop.mode", "Continue mode") }
         static var desktopAutomatic: String { tr("settings.continue.desktop.automatic", "Continue automatically") }
         static var desktopNotifyOnly: String { tr("settings.continue.desktop.notifyOnly", "Only notify me") }
         static var desktopOff: String { tr("settings.continue.desktop.off", "Off") }
