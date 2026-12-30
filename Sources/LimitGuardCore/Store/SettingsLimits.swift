@@ -19,7 +19,15 @@ extension Settings {
         set { minGapSeconds = SettingsLimits.clamp(newValue, to: SettingsLimits.minGapMinutes) * 60 }
     }
 
-    /// A copy with every numeric value inside its range and no empty fallback text or Codex path.
+    /// Turns the automatic guarding of new desktop chats on or off. It covers chats created after it was
+    /// turned on, so turning it on notes `now`; saying "on" again keeps the earlier date.
+    public mutating func setGuardNewDesktopThreads(_ on: Bool, now: Date) {
+        guardNewDesktopThreadsAutomatically = on
+        guardNewDesktopThreadsSince = on ? guardNewDesktopThreadsSince ?? now : nil
+    }
+
+    /// A copy with every numeric value inside its range, no empty fallback text or Codex path, and no
+    /// new-chat start date while new desktop chats are not guarded automatically.
     public func clamped() -> Settings {
         var result = self
         result.countdownSeconds = SettingsLimits.clamp(countdownSeconds, to: SettingsLimits.countdownSeconds)
@@ -32,6 +40,9 @@ extension Settings {
         }
         if let path = codexPathOverride, path.trimmingCharacters(in: .whitespaces).isEmpty {
             result.codexPathOverride = nil
+        }
+        if !guardNewDesktopThreadsAutomatically {
+            result.guardNewDesktopThreadsSince = nil
         }
         return result
     }

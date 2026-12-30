@@ -1,5 +1,26 @@
 import Foundation
 
+/// Where a continue goes.
+public enum GuardTarget: Hashable, Sendable {
+    /// A Terminal tab: the Codex process in it.
+    case terminal(TabRef)
+    /// A ChatGPT desktop chat: the thread itself.
+    case desktop(threadId: String)
+
+    var tab: TabRef? {
+        if case let .terminal(tab) = self { return tab }
+        return nil
+    }
+
+    /// The `tab` of an activity entry.
+    var activityLabel: String {
+        switch self {
+        case let .terminal(tab): return tab.tty
+        case .desktop: return "ChatGPT"
+        }
+    }
+}
+
 /// What the Engine tells the owner. Every note is logged in Activity; a notification is shown when
 /// its `Settings.notify` toggle is on.
 public enum EngineNote: Equatable, Sendable {
@@ -7,6 +28,10 @@ public enum EngineNote: Equatable, Sendable {
     /// `ordinaryUsageAllowed` is still false an hour after the stop's `resetsAt` (spec §7.2).
     case limitStillReached
     case limitIsBack
+    /// The limit is back and this guarded ChatGPT desktop chat waits for the owner to continue it.
+    case desktopReady(threadId: String)
+    /// The limit is back, but ChatGPT is closed; the guarded chat continues once the owner opens it (D39).
+    case desktopClosed(threadId: String)
     case continueCountdown(threadId: String, seconds: Int)
     case continueSent(threadId: String)
     case continueSkipped(threadId: String, reason: String)
@@ -23,7 +48,7 @@ public enum EngineNote: Equatable, Sendable {
     public func isEnabled(in toggles: NotificationToggles) -> Bool {
         switch self {
         case .limitReached, .limitStillReached: return toggles.limitReached
-        case .limitIsBack: return toggles.limitIsBack
+        case .limitIsBack, .desktopReady, .desktopClosed: return toggles.limitIsBack
         case .continueCountdown, .continueSent: return toggles.continueSent
         case .continueSkipped, .unconfirmed, .loopStopped, .runawayStopped: return toggles.continueSkipped
         case .resetUsed, .resetResultUnknown: return toggles.resetUsed
@@ -35,7 +60,7 @@ public enum EngineNote: Equatable, Sendable {
     var activityKind: ActivityKind {
         switch self {
         case .limitReached, .limitStillReached: return .limitReached
-        case .limitIsBack: return .limitIsBack
+        case .limitIsBack, .desktopReady, .desktopClosed: return .limitIsBack
         case .continueCountdown: return .continueScheduled
         case .continueSent: return .continueSent
         case .continueSkipped: return .continueSkipped
@@ -48,10 +73,11 @@ public enum EngineNote: Equatable, Sendable {
         }
     }
 
-    var threadId: String? {
+    public var threadId: String? {
         switch self {
         case let .continueCountdown(id, _), let .continueSent(id), let .continueSkipped(id, _),
-             let .unconfirmed(id), let .loopStopped(id), let .runawayStopped(id):
+             let .unconfirmed(id), let .loopStopped(id), let .runawayStopped(id), let .desktopReady(id),
+             let .desktopClosed(id):
             return id
         default:
             return nil
@@ -61,6 +87,7 @@ public enum EngineNote: Equatable, Sendable {
     var detail: String? {
         switch self {
         case .limitStillReached: return "still reached after resetsAt + 1 h"
+        case .desktopClosed: return Localization.string("notify.desktopClosed.title", "ChatGPT is closed")
         case let .continueCountdown(_, seconds): return "countdown \(seconds) s"
         case let .continueSkipped(_, reason): return reason
         case let .resetUsed(outcome): return "outcome \(outcome)"
@@ -90,12 +117,16 @@ public struct NextAction: Equatable, Sendable {
 
 /// Where the continue of a waiting thread stands, when it is not simply waiting for its turn.
 public enum ContinueStatus: Equatable, Sendable {
+    /// The continue is in a ChatGPT desktop chat's queue, from where it can still be taken back.
+    case queued
     /// A continue was sent and Codex has not shown it yet (within the confirmation window).
     case confirming
     /// A continue was sent and not confirmed in time: it is never resent on its own ("Send again", D24).
     case unconfirmed
     /// This stop is never continued on its own again (cancelled, skipped, stopped by the loop guard).
     case settled
+    /// "Continue now" waits until another session in the chat's folder is done.
+    case waitingForFolder
 }
 
 /// A Terminal tab running Codex, as the popover lists it.
@@ -117,6 +148,43 @@ public struct EngineTab: Equatable, Sendable {
     }
 }
 
+/// A recent or guarded ChatGPT desktop chat, as the popover lists it.
+public struct EngineDesktopThread: Equatable, Sendable, Identifiable {
+    public enum Status: Equatable, Sendable {
+        /// Nothing waits on the limit.
+        case idle
+        /// The chat waits on a usage-limit stop.
+        case waiting
+        /// Its rollout can't be read (compressed or gone), so how it ended isn't known: by hand only.
+        case unknown
+    }
+
+    public var id: String { threadId }
+    public var threadId: String
+    /// One short line, never the owner's first message.
+    public var name: String
+    /// The project folder; nil for a chat without one.
+    public var cwd: String?
+    public var lastActivityAt: Date
+    public var isGuarded: Bool
+    public var status: Status
+    /// Nil while the waiting chat's continue is still to come (or nothing waits).
+    public var continueStatus: ContinueStatus?
+
+    public init(
+        threadId: String, name: String, cwd: String?, lastActivityAt: Date, isGuarded: Bool, status: Status,
+        continueStatus: ContinueStatus? = nil
+    ) {
+        self.threadId = threadId
+        self.name = name
+        self.cwd = cwd
+        self.lastActivityAt = lastActivityAt
+        self.isGuarded = isGuarded
+        self.status = status
+        self.continueStatus = continueStatus
+    }
+}
+
 /// When the 5-hour and weekly windows run out at the current burn rate (nil: no trustworthy trend).
 public struct EngineForecast: Equatable, Sendable {
     public var fiveHour: Date?
@@ -128,17 +196,50 @@ public struct EngineForecast: Equatable, Sendable {
     }
 }
 
-/// The system around the Engine: Terminal tabs, notifications, keep-awake.
+public enum DesktopAppStatus: Equatable, Sendable {
+    case notInstalled, notRunning, running
+}
+
+/// The system around the Engine: Terminal tabs, the ChatGPT app, notifications, keep-awake.
 public protocol EngineEnvironment: Sendable {
     /// Every Terminal tab with a Codex TUI (`CodexProcessLister.listTabs()`); nil when the listing failed.
     func terminalTabs() async -> [TerminalTab]?
     func notify(_ note: EngineNote) async
     func setKeepAwake(_ on: Bool) async
+    /// The ChatGPT desktop app; without it desktop chats are ignored, as when they are turned off.
+    func desktopApp() async -> DesktopAppStatus
+    /// Makes a running ChatGPT load the chat, so that it finds the message in the chat's queue. Must not
+    /// start ChatGPT or bring it to the front.
+    func wakeDesktopThread(_ threadId: String) async
+    /// Whether a desktop chat's project folder is still there.
+    func projectFolderExists(_ path: String) async -> Bool
+}
+
+extension EngineEnvironment {
+    /// For environments that can't tell: the chats in the index are shown.
+    public func desktopApp() async -> DesktopAppStatus { .running }
+    /// For environments without ChatGPT.
+    public func wakeDesktopThread(_ threadId: String) async {}
+    public func projectFolderExists(_ path: String) async -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
 }
 
 /// Where sessions come from (`SessionScanner` in the app).
 public protocol SessionSource: Sendable {
+    /// Terminal sessions only; empty when the index can't be read.
     func scan(now: Date) async -> [SessionState]
+    /// Terminal sessions and desktop chats, those in `kept` also when they are older than the usual
+    /// window. Throws when the index can't be read (see `SessionScanner.scanAll`).
+    func scanAll(now: Date, keeping kept: Set<String>) async throws -> SessionScan
+}
+
+extension SessionSource {
+    /// For sources without desktop chats.
+    public func scanAll(now: Date, keeping kept: Set<String>) async throws -> SessionScan {
+        SessionScan(sessions: await scan(now: now))
+    }
 }
 
 extension SessionScanner: SessionSource {}

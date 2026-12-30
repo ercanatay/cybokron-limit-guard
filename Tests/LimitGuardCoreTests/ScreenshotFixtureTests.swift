@@ -69,6 +69,10 @@ struct ScreenshotFixtureTests {
         #expect(text == "continue")
         #expect(engine.tabs.map(\.isGuarded) == [true, false])
         #expect(engine.tabs.map(\.threadId) == [ScreenshotFixture.guardedThread, ScreenshotFixture.waitingThread])
+        let chats = engine.desktopThreads.sorted { $0.threadId < $1.threadId }
+        #expect(chats.map(\.name) == ["Billing page refresh", "API tests"])
+        #expect(chats.map(\.isGuarded) == [true, false])
+        #expect(chats.map(\.status) == [.idle, .waiting])
         // The first tick adds only the countdown to the seeded activity.
         let entries = try ActivityLog(url: dir.url.appending(path: Engine.activityFileName)).entries()
         #expect(entries.count == fixture.activity.count + 1)

@@ -13,7 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updater = AutoUpdater()
     private lazy var updateWindow = UpdateWindowController(updater: updater)
     private lazy var aboutWindow = AboutWindowController()
-    private lazy var diagnosticsWindow = DiagnosticsWindowController()
+    private lazy var diagnosticsWindow = DiagnosticsWindowController(
+        desktopQueueSupport: { [weak self] in self?.engineHost.engine?.desktopQueueSupport }
+    )
     private lazy var activityWindow = ActivityWindowController(
         load: { (try? ActivityLog(url: AppPaths.activityURL).entries()) ?? [] },
         clear: { try? ActivityLog(url: AppPaths.activityURL).clear() }
@@ -24,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         return await StoredChartFeed.load()
     })
+    private var desktopChatsWindow: DesktopChatsWindowController?
     private let settingsStore = JSONStore<Settings>(url: AppPaths.settingsURL, schemaVersion: 1)
     private lazy var settingsWindow = SettingsWindowController(
         store: settingsStore,
@@ -33,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private lazy var engineHost = EngineHost(settingsStore: settingsStore)
     private var subscriptions = Set<AnyCancellable>()
+    /// `applicationShouldTerminate` has answered "later" and still owes its reply.
+    private var isTerminating = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         #if DEBUG
@@ -65,7 +70,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showActivity: { [weak self] in self?.activityWindow.show() },
                 showChart: { [weak self] in self?.chartWindow.show() },
                 showAbout: { [weak self] in self?.aboutWindow.show() },
-                resetSettings: { SettingsReset.run(store: store) }
+                showDesktopChats: { [weak self] in self?.showDesktopChats() },
+                resetSettings: { SettingsReset.run(store: store) },
+                openDesktopChat: { [weak self] in self?.engineHost.openDesktopChat(threadId: $0) }
             ),
             notifier: engineHost.notifier,
             loadSettings: { (try? store.load()?.clamped()) ?? Settings() },
@@ -93,6 +100,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let early = pendingURLs
         pendingURLs = []
         early.forEach(handle)
+    }
+
+    /// Quitting first takes back a message that waits in a ChatGPT chat's queue, for at most 3 s. Whoever
+    /// calls `NSApp.terminate` must not do it from the main queue (a `Task`, `DispatchQueue.main`), which
+    /// stands still during "later"; use `RunLoop.main.perform`.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard secondCopyHandoff == nil, !isTerminating else { return .terminateNow }
+        // Right here, not in the task: should that never run, the next launch still knows what to take back.
+        engineHost.beginTermination()
+        guard engineHost.hasQueuedMessages else { return .terminateNow }
+        isTerminating = true
+        Task { @MainActor in
+            await engineHost.prepareForTermination(timeout: .milliseconds(2500))
+            finishTermination()
+        }
+        // Runs whatever the main queue does, so quitting never hangs.
+        let deadline = Timer(timeInterval: 3, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finishTermination() }
+        }
+        RunLoop.main.add(deadline, forMode: .common)
+        RunLoop.main.add(deadline, forMode: .modalPanel)
+        return .terminateLater
+    }
+
+    private func finishTermination() {
+        guard isTerminating else { return }
+        isTerminating = false
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -128,6 +163,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             statusItem?.show()
         }
+    }
+
+    private func showDesktopChats() {
+        guard let model = statusItem?.model else { return }
+        let window = desktopChatsWindow ?? DesktopChatsWindowController(model: model)
+        desktopChatsWindow = window
+        window.show()
     }
 
     #if DEBUG

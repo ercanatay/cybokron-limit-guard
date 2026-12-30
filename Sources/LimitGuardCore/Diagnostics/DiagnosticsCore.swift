@@ -4,6 +4,15 @@ import Foundation
 public struct DiagnosticItem: Equatable, Sendable {
     public enum ID: String, Sendable {
         case codexFound, appServer, signedIn, rateLimitsDecode, notifications, approvalPolicy, keepAwake
+        case desktopApp, desktopRunning, desktopVersion, desktopQueue, desktopMode
+
+        /// Whether the line belongs to the ChatGPT desktop section.
+        public var isDesktop: Bool {
+            switch self {
+            case .desktopApp, .desktopRunning, .desktopVersion, .desktopQueue, .desktopMode: true
+            case .codexFound, .appServer, .signedIn, .rateLimitsDecode, .notifications, .approvalPolicy, .keepAwake: false
+            }
+        }
     }
 
     public enum Status: String, Sendable {
@@ -61,6 +70,29 @@ public enum LimitsProbe: Equatable, Sendable {
 /// The checks of the diagnostics window, as pure functions of values the app gathers: nothing here
 /// touches the disk, the system or Codex, so every verdict can be tested.
 public enum DiagnosticsCore {
+    /// The ChatGPT desktop app as the checks need it. It has no room for chat names, ids or paths.
+    public struct Desktop: Sendable {
+        public var app: DesktopAppStatus
+        /// `CFBundleShortVersionString` of ChatGPT.
+        public var appVersion: String?
+        /// The `--version` line of the Codex inside ChatGPT.
+        public var codexVersion: String?
+        /// `Engine.desktopQueueSupport`; nil until it is known.
+        public var queueSupport: Bool?
+        public var mode: DesktopContinueMode
+
+        public init(
+            app: DesktopAppStatus, appVersion: String?, codexVersion: String?, queueSupport: Bool?,
+            mode: DesktopContinueMode
+        ) {
+            self.app = app
+            self.appVersion = appVersion
+            self.codexVersion = codexVersion
+            self.queueSupport = queueSupport
+            self.mode = mode
+        }
+    }
+
     public struct Inputs: Sendable {
         public var codexVersion: String?
         public var codexFound: Bool
@@ -71,11 +103,13 @@ public enum DiagnosticsCore {
         public var configText: String?
         public var notifications: PermissionState
         public var keepAwakeActive: Bool
+        /// Without it the report has no ChatGPT desktop section.
+        public var desktop: Desktop?
 
         public init(
             codexVersion: String?, codexFound: Bool, lastTestedCodexVersion: String?, limits: LimitsProbe,
             configText: String?, notifications: PermissionState,
-            keepAwakeActive: Bool
+            keepAwakeActive: Bool, desktop: Desktop? = nil
         ) {
             self.codexVersion = codexVersion
             self.codexFound = codexFound
@@ -84,6 +118,7 @@ public enum DiagnosticsCore {
             self.configText = configText
             self.notifications = notifications
             self.keepAwakeActive = keepAwakeActive
+            self.desktop = desktop
         }
     }
 
@@ -121,7 +156,7 @@ public enum DiagnosticsCore {
             notificationsItem(inputs),
             approvalItem(inputs),
             keepAwakeItem(inputs),
-        ]
+        ] + (inputs.desktop.map(desktopItems) ?? [])
     }
 
     private static func codexItem(_ inputs: Inputs) -> DiagnosticItem {
@@ -271,12 +306,127 @@ public enum DiagnosticsCore {
             fix: Localization.string("diagnostics.keepAwake.fix", "It turns on while Limit Guard waits for a limit to come back."))
     }
 
+    // MARK: - ChatGPT desktop
+
+    /// The heading above the desktop lines.
+    public static var desktopSectionTitle: String {
+        Localization.string("diagnostics.desktop.title", "ChatGPT desktop chats")
+    }
+
+    /// What is missing only warns when the chosen mode needs it.
+    private static func desktopItems(_ desktop: Desktop) -> [DiagnosticItem] {
+        guard desktop.app != .notInstalled else {
+            return [desktopAppItem(desktop), desktopModeItem(desktop)]
+        }
+        return [
+            desktopAppItem(desktop),
+            desktopRunningItem(desktop),
+            desktopVersionItem(desktop),
+            desktopQueueItem(desktop),
+            desktopModeItem(desktop),
+        ]
+    }
+
+    private static func desktopAppItem(_ desktop: Desktop) -> DiagnosticItem {
+        if desktop.app != .notInstalled {
+            return DiagnosticItem(
+                id: .desktopApp,
+                title: Localization.string("diagnostics.desktop.installed", "ChatGPT app is installed"),
+                status: .ok)
+        }
+        let needed = desktop.mode != .off
+        return DiagnosticItem(
+            id: .desktopApp,
+            title: Localization.string("diagnostics.desktop.missing", "ChatGPT app is not installed"),
+            status: needed ? .warning : .ok,
+            fix: needed
+                ? Localization.string("diagnostics.desktop.missing.fix", "Only needed to guard chats in the ChatGPT app.")
+                : nil)
+    }
+
+    private static func desktopRunningItem(_ desktop: Desktop) -> DiagnosticItem {
+        if desktop.app == .running {
+            return DiagnosticItem(
+                id: .desktopRunning,
+                title: Localization.string("diagnostics.desktop.running", "ChatGPT is running"),
+                status: .ok)
+        }
+        let needed = desktop.mode == .automatic
+        return DiagnosticItem(
+            id: .desktopRunning,
+            title: Localization.string("diagnostics.desktop.notRunning", "ChatGPT is not running"),
+            status: needed ? .warning : .ok,
+            fix: needed
+                ? Localization.string("diagnostics.desktop.notRunning.fix", "Open ChatGPT so that guarded chats can continue.")
+                : nil)
+    }
+
+    private static func desktopVersionItem(_ desktop: Desktop) -> DiagnosticItem {
+        let app = desktop.appVersion.flatMap(versionToken)
+        let codex = desktop.codexVersion.flatMap(versionToken)
+        let unknown = Localization.string("diagnostics.codex.versionUnknown", "version unknown")
+        let appText = app ?? unknown
+        let codexText = codex ?? unknown
+        return DiagnosticItem(
+            id: .desktopVersion,
+            title: Localization.format("diagnostics.desktop.version", "ChatGPT version: %1$@, bundled Codex: %2$@", appText, codexText),
+            status: app != nil && codex != nil ? .ok : .warning)
+    }
+
+    /// The first version number in `text`, with its pre-release suffix; nothing else gets into the report.
+    static func versionToken(_ text: String) -> String? {
+        text.range(of: #"\d+(\.\d+)+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?"#, options: .regularExpression)
+            .map { String(text[$0]) }
+    }
+
+    private static func desktopQueueItem(_ desktop: Desktop) -> DiagnosticItem {
+        let needed = desktop.mode == .automatic
+        switch desktop.queueSupport {
+        case true?:
+            return DiagnosticItem(
+                id: .desktopQueue,
+                title: Localization.string("diagnostics.desktop.queue.supported", "ChatGPT message queue is supported"),
+                status: .ok)
+        case false?:
+            return DiagnosticItem(
+                id: .desktopQueue,
+                title: Localization.string("diagnostics.desktop.queue.unsupported", "ChatGPT message queue is not supported"),
+                status: needed ? .warning : .ok,
+                fix: needed
+                    ? Localization.string(
+                        "diagnostics.desktop.queue.unsupported.fix",
+                        "You are only told when the limit is back. Update ChatGPT to continue automatically.")
+                    : nil)
+        case nil:
+            return DiagnosticItem(
+                id: .desktopQueue,
+                title: Localization.string("diagnostics.desktop.queue.unknown", "ChatGPT message queue support is not known yet"),
+                status: needed ? .warning : .ok,
+                fix: needed
+                    ? Localization.string("diagnostics.desktop.queue.unknown.fix", "It is checked when a guarded chat waits for a limit.")
+                    : nil)
+        }
+    }
+
+    private static func desktopModeItem(_ desktop: Desktop) -> DiagnosticItem {
+        let mode = switch desktop.mode {
+        case .automatic: Localization.string("settings.continue.desktop.automatic", "Continue automatically")
+        case .notifyOnly: Localization.string("settings.continue.desktop.notifyOnly", "Only notify me")
+        case .off: Localization.string("settings.continue.desktop.off", "Off")
+        }
+        return DiagnosticItem(
+            id: .desktopMode,
+            title: Localization.format("diagnostics.desktop.mode", "Desktop continue setting: %@", mode),
+            status: .ok)
+    }
+
     // MARK: - Report
 
     /// Plain text for the clipboard: marks, titles and fixes only. It holds no paths, account data or server messages.
     public static func report(_ items: [DiagnosticItem], appVersion: String) -> String {
         var lines = [Localization.format("diagnostics.report.header", "Cybokron Limit Guard %@ diagnostics", appVersion)]
-        for item in items {
+        for (index, item) in items.enumerated() {
+            if item.id.isDesktop, index == 0 || !items[index - 1].id.isDesktop { lines.append(desktopSectionTitle) }
             lines.append("\(item.status.symbol) \(item.title)")
             if let fix = item.fix { lines.append("    → \(fix)") }
         }

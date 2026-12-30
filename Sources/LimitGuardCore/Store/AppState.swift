@@ -30,6 +30,18 @@ public struct GuardedTab: Codable, Equatable {
     }
 }
 
+/// A guarded ChatGPT desktop chat. The thread id is its whole identity, so the guard survives a
+/// relaunch of the app or the Mac.
+public struct GuardedDesktopThread: Codable, Equatable, Sendable {
+    public var threadId: String
+    public var addedAt: Date
+
+    public init(threadId: String, addedAt: Date) {
+        self.threadId = threadId
+        self.addedAt = addedAt
+    }
+}
+
 public struct ScheduledContinue: Codable, Equatable {
     public var threadId: String
     public var text: String
@@ -42,17 +54,69 @@ public struct ScheduledContinue: Codable, Equatable {
     }
 }
 
+/// Why a message is taken back out of a ChatGPT desktop chat's queue.
+public enum WithdrawReason: String, Codable, Sendable, CaseIterable {
+    /// ChatGPT did not pick it up in time (D37).
+    case notPickedUp
+    /// Something that is not our message happened in the chat.
+    case ownerActed
+    /// The owner queued messages of their own (D38).
+    case queueBusy
+    case cancelled
+    case paused
+    /// Desktop chats, or any sessions, are no longer continued automatically.
+    case modeChanged
+    /// Codex changed how it reports usage, so the gate can't be trusted.
+    case readOnly
+    /// The limit was reached again.
+    case limitClosed
+    /// ChatGPT was closed (D39).
+    case appClosed
+    /// Limit Guard was quit, so nobody would take the message back in time.
+    case quit
+
+    /// An unknown value must not make the whole state file unusable.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = WithdrawReason(rawValue: raw) ?? .notPickedUp
+    }
+
+    /// The stop is continued again once what stood in the way is over; after the others it is left alone.
+    var resumesLater: Bool {
+        switch self {
+        case .paused, .limitClosed, .appClosed, .readOnly: return true
+        case .notPickedUp, .ownerActed, .queueBusy, .cancelled, .modeChanged, .quit: return false
+        }
+    }
+}
+
 public struct PendingDelivery: Codable, Equatable {
     public var threadId: String
     public var clientMessageId: UUID
     public var text: String
     public var sentAt: Date
+    /// Nil means a Terminal session. Everything below is only used for a ChatGPT desktop chat.
+    public var host: SessionHost?
+    /// Sent with "Continue now" or "Send again", so turning auto-continue off doesn't take it back. Nil
+    /// means no.
+    public var isManual: Bool?
+    /// The queue item; nil while it isn't known whether the message reached the queue.
+    public var queuedSubmissionId: String?
+    /// When the wake link was opened, which happens at most once.
+    public var wokenAt: Date?
+    /// Set as soon as the message is to be taken back, before the queue is asked.
+    public var withdrawal: WithdrawReason?
+    /// The queue confirmed the removal. Not final until a later scan shows that no turn had started.
+    public var withdrawnAt: Date?
+    /// The message is no longer in the queue, and we did not remove it: only the rollout can confirm it now.
+    public var leftQueueAt: Date?
 
-    public init(threadId: String, clientMessageId: UUID, text: String, sentAt: Date) {
+    public init(threadId: String, clientMessageId: UUID, text: String, sentAt: Date, host: SessionHost? = nil) {
         self.threadId = threadId
         self.clientMessageId = clientMessageId
         self.text = text
         self.sentAt = sentAt
+        self.host = host
     }
 }
 
@@ -102,6 +166,17 @@ public struct AppState: Codable, Equatable {
     public var settledStops: [String: String] = [:]
     /// Tabs the owner unticked; never guarded automatically while the tab lives.
     public var untickedTabs: [TabRef] = []
+    public var guardedDesktopThreads: [GuardedDesktopThread] = []
+    /// Thread ids the owner unticked; never guarded automatically.
+    public var untickedDesktopThreads: Set<String> = []
+    /// Keyed by thread id: the turn id of a desktop stop whose "your limit is back" was already given.
+    /// Cleared when the stop is superseded.
+    public var desktopReadyNotified: [String: String] = [:]
+    /// The same for "ChatGPT is closed".
+    public var desktopClosedNotified: [String: String] = [:]
+    /// Keyed by thread id: the turn id of a desktop stop that was waiting to be continued automatically, so
+    /// that the owner is told when it gets too old for that.
+    public var desktopAwaited: [String: String] = [:]
     /// Pause (automatic continues and spends) survives a relaunch.
     public var paused = false
 
@@ -118,6 +193,11 @@ public struct AppState: Codable, Equatable {
         stops = try c.decodeIfPresent([String: StopInfo].self, forKey: .stops) ?? [:]
         settledStops = try c.decodeIfPresent([String: String].self, forKey: .settledStops) ?? [:]
         untickedTabs = try c.decodeIfPresent([TabRef].self, forKey: .untickedTabs) ?? []
+        guardedDesktopThreads = try c.decodeIfPresent([GuardedDesktopThread].self, forKey: .guardedDesktopThreads) ?? []
+        untickedDesktopThreads = try c.decodeIfPresent(Set<String>.self, forKey: .untickedDesktopThreads) ?? []
+        desktopReadyNotified = try c.decodeIfPresent([String: String].self, forKey: .desktopReadyNotified) ?? [:]
+        desktopClosedNotified = try c.decodeIfPresent([String: String].self, forKey: .desktopClosedNotified) ?? [:]
+        desktopAwaited = try c.decodeIfPresent([String: String].self, forKey: .desktopAwaited) ?? [:]
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
     }
 }

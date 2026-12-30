@@ -115,6 +115,8 @@ extension L10n {
 
         enum Sessions {
             static var title: String { tr("popover.sessions.title", "Codex sessions") }
+            static var terminalSection: String { tr("popover.sessions.section.terminal", "Terminal") }
+            static var desktopSection: String { tr("popover.sessions.section.desktop", "ChatGPT desktop") }
             static var none: String { tr("popover.sessions.none", "Open Codex in a Terminal tab to guard it.") }
             static var guardHelp: String {
                 tr("popover.sessions.guardHelp", "Guarded tabs are continued automatically after the limit resets.")
@@ -150,6 +152,29 @@ extension L10n {
             static var continueNeedsLimit: String {
                 tr("popover.sessions.continueNeedsLimit", "Available once the limit is back.")
             }
+        }
+
+        /// ChatGPT desktop chats; what they share with the tabs is in `Sessions`.
+        enum Desktop {
+            static var empty: String { tr("popover.desktop.empty", "No recent Codex chat in the ChatGPT app.") }
+            static var guardHelp: String {
+                tr("popover.desktop.guardHelp", "Ticked chats are continued automatically after the limit resets.")
+            }
+            static var noProject: String { tr("popover.desktop.noProject", "No project") }
+            static var showAll: String { tr("popover.desktop.showAll", "All chats…") }
+            static var search: String { tr("popover.desktop.search", "Search chats") }
+            static var open: String { tr("popover.desktop.open", "Open chat") }
+            static var appClosed: String {
+                tr("popover.desktop.appClosed", "ChatGPT is closed. Continues after you open it.")
+            }
+            static var queued: String {
+                tr("notify.desktopQueued.body", "Waiting for ChatGPT to start the continue message.")
+            }
+            static var waitingForFolder: String {
+                tr("popover.desktop.waitingForFolder", "Continues once the other session in this folder is done.")
+            }
+            static var manualOnly: String { tr("popover.desktop.manualOnly", "Continue this chat by hand.") }
+            static var notifyOnly: String { tr("popover.desktop.notifyOnly", "You'll be told when the limit is back.") }
         }
 
         static var pausedBanner: String { tr("popover.paused.banner", "Paused — automatic actions are off") }

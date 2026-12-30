@@ -4,16 +4,20 @@ import SwiftUI
 
 /// "Codex sessions" (spec §7.3 "Guarded tabs", D19): every Terminal tab running Codex with a
 /// checkbox; an unticked or settled waiting tab offers Continue now, an unconfirmed continue offers
-/// Send again, an unclear one says to continue by hand.
+/// Send again, an unclear one says to continue by hand. The ChatGPT desktop chats follow below the tabs,
+/// each part then with its own heading.
 struct GuardedTabsView: View {
     @ObservedObject var engine: Engine
     @ObservedObject var model: PopoverModel
     let isReadOnly: Bool
     let palette: PanelPalette
+    let closePopover: () -> Void
 
     var body: some View {
+        let showsDesktop = DesktopChatsPresentation.isVisible(mode: model.desktopMode, watchesDesktop: engine.watchesDesktop)
         VStack(alignment: .leading, spacing: PanelMetrics.s) {
             SectionHeader(title: L10n.Popover.Sessions.title, palette: palette)
+            if showsDesktop { subheading(L10n.Popover.Sessions.terminalSection) }
             let rows = SessionsPresentation.rows(tabs: engine.tabs, sessions: engine.sessions, snapshot: engine.snapshot, now: Date())
             PanelCard(palette: palette) {
                 if rows.isEmpty {
@@ -44,7 +48,19 @@ struct GuardedTabsView: View {
                     }
                 }
             }
+            if showsDesktop {
+                subheading(L10n.Popover.Sessions.desktopSection)
+                    .padding(.top, PanelMetrics.xs)
+                DesktopChatsSection(engine: engine, model: model, palette: palette, closePopover: closePopover)
+            }
         }
+    }
+
+    private func subheading(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(palette.primaryText)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

@@ -13,12 +13,12 @@ public enum PopoverStatus: Equatable, Sendable {
     case reading
     case paused
     case noCodexTab
-    /// Codex tabs are open; `guarded` of them are ticked.
+    /// Codex tabs are open or desktop chats are guarded; `guarded` tabs and chats are ticked.
     case watching(guarded: Int)
 
     public static func make(
         engineRunning: Bool, codexFound: Bool, hasSnapshot: Bool, readFailure: LimitsReadFailure?,
-        isPaused: Bool, tabCount: Int, guardedCount: Int
+        isPaused: Bool, tabCount: Int, guardedCount: Int, guardedDesktopCount: Int = 0
     ) -> PopoverStatus {
         guard engineRunning else { return .starting }
         guard codexFound else { return .codexMissing }
@@ -29,7 +29,7 @@ public enum PopoverStatus: Equatable, Sendable {
         }
         guard hasSnapshot else { return .reading }
         if isPaused { return .paused }
-        guard tabCount > 0 else { return .noCodexTab }
-        return .watching(guarded: guardedCount)
+        guard tabCount > 0 || guardedDesktopCount > 0 else { return .noCodexTab }
+        return .watching(guarded: guardedCount + guardedDesktopCount)
     }
 }

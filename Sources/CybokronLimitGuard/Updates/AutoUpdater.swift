@@ -431,7 +431,8 @@ final class AutoUpdater: ObservableObject {
             )
             return
         }
-        NSApp.terminate(nil)
+        // Outside this task: quitting may have to wait for work on the main queue (`AppDelegate`).
+        RunLoop.main.perform { NSApp.terminate(nil) }
     }
 
     private func saveState() {

@@ -35,7 +35,8 @@ phases extend it to other terminals/IDEs and other agents (§14).
   updates, downgrade).
 
 **Non-goals (Phase 1)**
-- iTerm2, Ghostty, Warp, VS Code/Cursor terminals, the Codex desktop app, Claude Code, OpenCode.
+- iTerm2, Ghostty, Warp, VS Code/Cursor terminals, the Codex desktop app (Phase 3, §9.2), Claude Code,
+  OpenCode.
 - Multiple Codex accounts at once (the app follows whatever account `codex` is logged into).
 - Buying credits, changing plans, or anything on chatgpt.com.
 
@@ -78,7 +79,8 @@ phases extend it to other terminals/IDEs and other agents (§14).
 - The Terminal TUI process (`tty ttys003`) does **not** write the rollout itself: it talks to a
   shared app-server daemon (`~/.codex/packages/app-server-daemon/…`, tty `??`). So
   *process → thread* is not directly observable; see §7.3 and Spike S2.
-- The ChatGPT/Codex desktop app runs its own `codex` processes with no tty — ignore them.
+- The ChatGPT/Codex desktop app runs its own `codex` processes with no tty. Terminal tab detection
+  ignores them; desktop chats are found by `originator` instead (Phase 3, §9.2).
 
 ## 4. The app at a glance
 
@@ -185,7 +187,10 @@ Settings → General → **Run Diagnostics**, and automatically when something f
 version), signed in with ChatGPT, app-server daemon reachable, `rateLimits/read` decodes,
 notifications allowed, **approval policy**:
 warns when Codex's `approval_policy` is interactive ("an unattended continue will stop at the
-first approval prompt"), and Keep-awake assertion state. Copy-to-clipboard report (no secrets).
+first approval prompt"), and Keep-awake assertion state. A separate ChatGPT desktop section (§9.2):
+installed, running, app and bundled Codex version, queue support (yes / no / not known yet, as the
+Engine found it) and the desktop continue setting; it sends ChatGPT nothing and never holds chat
+names, thread ids or paths. Copy-to-clipboard report (no secrets).
 
 ### 4.4 Empty and error states
 Shown in the popover status line with a one-line fix: Codex not found (link to set the path) ·
@@ -386,6 +391,79 @@ Rules:
   entitlement (hardened runtime); Accessibility only if the fallback is needed. The app explains
   each permission before macOS asks, and the popover shows a "Permission needed" row if denied.
 
+## 9.2 Phase 3: Codex chats in the ChatGPT desktop app
+
+Plan: `docs/superpowers/plans/2026-12-29-desktop-codex-auto-continue.md`. Measurements:
+`docs/design/limit-guard-spike.md`, "Phase 3 spikes".
+
+**Scope.** Local Codex chats of the ChatGPT app (`originator` `Codex Desktop` or
+`codex_work_desktop`), not archived, not subagents. Out of scope: other ChatGPT chats, Codex Cloud,
+remote hosts, and any UI scripting.
+
+**Selection.** The owner ticks chats by thread id; nothing is guarded by default. The §7 rules (gate,
+countdown, cancel, pause, loop guard, stop age, confirmation) apply unchanged.
+
+**Delivery: the per-thread queue (gate A).** The desktop app does not use the shared
+daemon, so §9.0 cannot reach its chats. Codex's own per-thread queue (`thread/queue/add`, experimental
+API) can: the desktop app's app-server polls it. Verified: a loaded chat starts within 10 s (S7); a chat
+that is not loaded starts after the wake link, without taking focus (S8, 2 of 2 runs); an item added
+while ChatGPT is closed can be withdrawn and does not run later (S9a). ChatGPT keeps a chat loaded for
+up to 3 hours after it leaves the screen (read from the app bundle).
+
+The gate is closed with A. If queue support is missing, B applies (D42).
+
+| Gate | Behaviour |
+|---|---|
+| A | Queue the continue; if it is not picked up, open `codex://threads/wake/<id>` once |
+| A′ | Queue only for chats loaded in the app; otherwise withdraw and notify |
+| B | Notify only; "Open chat" opens `codex://threads/<id>` and the owner sends the message |
+
+No release before S10 (a real usage limit) has passed.
+
+**Sending (Engine).** `desktopMode` is `automatic` by default; `notifyOnly` and `off` never send, "Continue
+now" included. After the countdown the settings, limits, chat, ChatGPT and folder are looked at again; a
+failed limits read counts as a closed gate. The pending delivery is saved, then the message is added once.
+
+| Time after the add | Step |
+|---|---|
+| every 10 s | scan; the owner's activity, a closed ChatGPT, a pause, an untick, a cancel, another mode or a closed gate takes the message back |
+| 20 s | still queued: the wake link, once, and only with a limits answer of at most 30 s that allows usage and a chat that still rests on its stop; never at launch before both were read |
+| 120 s | still queued: `thread/queue/delete` |
+| 10 s after a deletion | a new scan without our `client_id`: not sent. With it: sent. A turn that has started since gets 120 s to show whose it is |
+
+- "Continue sent" is only said when the rollout shows our `client_id`, never when the message is queued.
+- An unknown outcome is never answered with another add. The queue and the rollout are asked for the same id;
+  after 120 s without a trace it is "unconfirmed", and only "Send again" repeats it, with the same id.
+- A message taken back because of a pause, a closed ChatGPT or a closed gate leaves the stop open; after any
+  other reason the stop is settled. Every attempt counts for the loop guard.
+- At launch, leftovers older than 120 s are withdrawn before anything else is sent. One that can't be
+  withdrawn is kept and asked about hourly.
+- One message is queued at a time. A chat waits while any other session uses its folder, "Continue now"
+  included: a Terminal session or chat, guarded or not, that works there (silent for less than 30 minutes),
+  a guarded Terminal session that is about to be continued there, or a message that may still be in a
+  queue. Terminal sessions never wait for a chat.
+- Turning auto-continue off takes back what was sent automatically, not what "Continue now" sent. Read-only
+  mode takes back both. A cancel or an untick is final, also during a withdrawal that would resume. A
+  cancelled "Continue now" that waits for its folder settles the stop, so nothing continues it on its own;
+  turning desktop chats off drops such requests.
+- Cancel, in the menu or on a notification whose countdown is long over, always ends the session's current
+  stop, whatever it waits for (a readable limit, its folder, ChatGPT, another try, its turn). It never touches
+  another session, and each session has a countdown notification of its own.
+- The countdown is told again unless it starts over within 2 minutes of the last one, and after 10 minutes in
+  any case. No countdown starts while the last limits read failed.
+- An add that failed and changed nothing is tried again after 30 s and 120 s, then given up.
+- Quitting withdraws first, for at most 3 s, and does not continue that stop again. A killed app can't; its
+  next launch does. From the first moment of quitting a running tick sends and spends nothing, in a Terminal
+  neither. "Use Reset" is the exception: confirmed by the owner, it may still spend its credit (§8).
+- For the release notes: a chat whose message was withdrawn by quitting (updates and restarts included) stays
+  for the owner to continue, and going back to v0.1.1 with a message still queued leaves it unwatched.
+- A stop that was to be continued and got too old is said once and settled.
+- With ChatGPT uninstalled for an hour, its queue is forgotten.
+- A downgrade to a version without desktop delivery (v0.1.1) ignores a message that is still queued: quit
+  the app normally first.
+- Queue support is probed with `thread/queue/list` when a guarded chat first waits, and again when ChatGPT
+  is opened.
+
 ## 10. Settings
 
 General: Launch at login (`SMAppService.mainApp`, default on) · Show % in menu bar (on) ·
@@ -458,7 +536,7 @@ session for UI testing.
 P1.5 (right after v0.1.0 ships): landing page on cybokron.com (`/limit-guard/`, `/tr/limit-guard/`)
 in **English and Turkish only**, same pattern as the Dock Groups page (runbook: `cybokron-site`
 skill), download link to the latest GitHub release. Other languages later.
-P2: iTerm2 / Ghostty / VS Code & Cursor terminals (HostAdapter). P3: Codex desktop app.
+P2: iTerm2 / Ghostty / VS Code & Cursor terminals (HostAdapter). P3: Codex desktop app (§9.2).
 P4: Claude Code, OpenCode (AgentAdapter). P5: multiple accounts.
 Later candidates (from research, not scheduled): `/goal` threads in `usageLimited` state;
 phone notifications (ntfy / Pushover); optional continue after connection/overload errors
@@ -529,3 +607,12 @@ Our differentiators: auto-continue + credit management + loop guards in one nati
 | D32 | Auto-spend guard: max one automatic spend per account every 7 days; `AutoSpendMarker {accountId, spentAt}` written before consume (auto only), kept on any outcome (replaces the `resetsAt`-keyed marker) | builder |
 | D33 | No "LG" letters anywhere (confusable with the LG brand): menu-bar item is a gauge SF Symbol, app icon is a shield + gauge needle | owner |
 | D34 | Subagent threads (`threads.source` contains "subagent") are excluded from scanning; a parent's continue resumes them | builder |
+| D35 | Desktop chats are continued through Codex's per-thread queue, never through UI automation. S7, S8 and S9a passed; the fallback is notify only (gate B, §9.2) | owner |
+| D36 | A desktop guard is keyed by thread id and survives relaunches; nothing is guarded by default | owner |
+| D37 | Nothing is queued before the gate opens; an item not picked up within 120 s is withdrawn (S9a passed) | owner |
+| D38 | If the chat's queue already holds a message, nothing is added; the owner is told | owner |
+| D39 | A closed ChatGPT app is not launched; the owner is told and the chat waits | owner |
+| D40 | Automatic reset spending ignores desktop activity | owner |
+| D41 | A desktop chat is shown by `threads.name`, else its folder; the first message is never shown | owner |
+| D42 | Without queue support the app falls back to notify only | owner |
+| D43 | Guarded chats in the same folder continue one at a time | owner |

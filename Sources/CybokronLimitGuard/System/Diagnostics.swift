@@ -5,15 +5,17 @@ import UserNotifications
 
 /// Gathers what the diagnostics checks need from the system and hands it to `DiagnosticsCore`.
 /// It reads no credential (sign-in is judged from `account/rateLimits/read`), only reads
-/// `~/.codex/config.toml`, and never makes macOS ask for a permission.
+/// `~/.codex/config.toml`, and never makes macOS ask for a permission. Of ChatGPT it only looks at
+/// whether it is there and open and at its versions; it sends it nothing.
 enum Diagnostics {
     /// The newest Codex release Limit Guard was tested against.
     static let lastTestedCodexVersion = "0.165.0"
 
-    static func run(keepAwakeActive: Bool = false) async -> [DiagnosticItem] {
-        let override = (try? JSONStore<Settings>(url: AppPaths.settingsURL, schemaVersion: 1).load())?.codexPathOverride
+    /// - Parameter desktopQueueSupport: what the Engine has found out; nil until it knows.
+    static func run(keepAwakeActive: Bool = false, desktopQueueSupport: Bool? = nil) async -> [DiagnosticItem] {
+        let settings = try? JSONStore<Settings>(url: AppPaths.settingsURL, schemaVersion: 1).load()
         let locator = CodexLocator()
-        let codex = locator.resolve(override: override)
+        let codex = locator.resolve(override: settings?.codexPathOverride)
         var version: String?
         var limits = LimitsProbe.notRun
         if let codex {
@@ -27,7 +29,36 @@ enum Diagnostics {
             limits: limits,
             configText: readCodexConfig(),
             notifications: await notificationState(),
-            keepAwakeActive: keepAwakeActive))
+            keepAwakeActive: keepAwakeActive,
+            desktop: await desktopState(
+                locator: locator, queueSupport: desktopQueueSupport,
+                mode: settings?.desktopMode ?? Settings.defaultDesktopMode)))
+    }
+
+    private static func desktopState(
+        locator: CodexLocator, queueSupport: Bool?, mode: DesktopContinueMode
+    ) async -> DiagnosticsCore.Desktop {
+        let app = await AppEngineEnvironment.chatGPTStatus()
+        var appVersion: String?
+        var codexVersion: String?
+        if app != .notInstalled {
+            appVersion = await chatGPTVersion()
+            if let bundled = DesktopQueueDelivery.bundledCodex() {
+                codexVersion = await locator.version(of: bundled)
+            }
+        }
+        return DiagnosticsCore.Desktop(
+            app: app, appVersion: appVersion, codexVersion: codexVersion, queueSupport: queueSupport, mode: mode)
+    }
+
+    /// Read from the file, not through `Bundle`, which would keep the old version after an update.
+    @MainActor
+    private static func chatGPTVersion() -> String? {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: ChatGPTApp.bundleIdentifier),
+              let data = try? Data(contentsOf: app.appending(path: "Contents/Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return nil }
+        return info["CFBundleShortVersionString"] as? String
     }
 
     private static func probeLimits(codex: URL) async -> LimitsProbe {

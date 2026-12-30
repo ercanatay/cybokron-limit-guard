@@ -14,6 +14,7 @@ extension L10n {
         static var permissionContinue: String { tr("notify.permission.continue", "Continue") }
         static var cancelAction: String { tr("notify.action.cancel", "Cancel") }
         static var sendAgainAction: String { tr("notify.action.sendAgain", "Send again") }
+        static var openChatAction: String { tr("popover.desktop.open", "Open chat") }
 
         static var limitReached: (title: String, body: String) {
             (
@@ -31,6 +32,18 @@ extension L10n {
             (
                 tr("notify.limitIsBack.title", "Codex limit is back"),
                 tr("notify.limitIsBack.body", "You can use Codex again.")
+            )
+        }
+        static var desktopReady: (title: String, body: String) {
+            (
+                tr("notify.desktopReady.title", "Your limit is back"),
+                tr("notify.desktopReady.body", "A ChatGPT chat is waiting. Open it to continue.")
+            )
+        }
+        static var desktopClosed: (title: String, body: String) {
+            (
+                tr("notify.desktopClosed.title", "ChatGPT is closed"),
+                tr("notify.desktopClosed.body", "Open ChatGPT and the guarded chat continues.")
             )
         }
         static func countdown(_ seconds: Int) -> (title: String, body: String) {

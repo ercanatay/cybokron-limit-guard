@@ -202,6 +202,20 @@
 "diagnostics.keepAwake.on" = "Keep-awake is active";
 "diagnostics.keepAwake.off" = "Keep-awake is not active";
 "diagnostics.keepAwake.fix" = "It turns on while Limit Guard waits for a limit to come back.";
+"diagnostics.desktop.title" = "ChatGPT desktop chats";
+"diagnostics.desktop.installed" = "ChatGPT app is installed";
+"diagnostics.desktop.missing" = "ChatGPT app is not installed";
+"diagnostics.desktop.missing.fix" = "Only needed to guard chats in the ChatGPT app.";
+"diagnostics.desktop.running" = "ChatGPT is running";
+"diagnostics.desktop.notRunning" = "ChatGPT is not running";
+"diagnostics.desktop.notRunning.fix" = "Open ChatGPT so that guarded chats can continue.";
+"diagnostics.desktop.version" = "ChatGPT version: %1$@, bundled Codex: %2$@";
+"diagnostics.desktop.queue.supported" = "ChatGPT message queue is supported";
+"diagnostics.desktop.queue.unsupported" = "ChatGPT message queue is not supported";
+"diagnostics.desktop.queue.unsupported.fix" = "You are only told when the limit is back. Update ChatGPT to continue automatically.";
+"diagnostics.desktop.queue.unknown" = "ChatGPT message queue support is not known yet";
+"diagnostics.desktop.queue.unknown.fix" = "It is checked when a guarded chat waits for a limit.";
+"diagnostics.desktop.mode" = "Desktop continue setting: %@";
 "diagnostics.report.header" = "Cybokron Limit Guard %@ diagnostics";
 "notice.title" = "Before you use Cybokron Limit Guard";
 "notice.body" = "This is an independent, open-source tool. It is not made, endorsed or supported by OpenAI or any other AI platform. It acts on your behalf: it can send messages into your Codex sessions and, only if you allow it, redeem your usage-limit reset credits. Automated use, or a fault in this tool, may conflict with the usage policies of your AI platform account, which may then apply restrictions, limits or suspensions to your account. You use this tool at your own risk; the software is provided \"as is\", without warranty of any kind (MIT License). Review your platform's terms before enabling automatic actions.";
@@ -268,6 +282,12 @@
 "settings.continue.texts.add" = "Add";
 "settings.continue.texts.remove" = "Remove the text for %@";
 "settings.continue.fallback" = "Fallback text";
+"settings.continue.desktop.guardNewHelp" = "Off: you choose which chats to guard from the menu.";
+"settings.continue.desktop.guardNew" = "Guard new chats automatically";
+"settings.continue.desktop.off" = "Off";
+"settings.continue.desktop.notifyOnly" = "Only notify me";
+"settings.continue.desktop.automatic" = "Continue automatically";
+"settings.continue.desktop.mode" = "ChatGPT desktop chats";
 "settings.resets.autoUse" = "Use a reset credit when the weekly limit is almost used up";
 "settings.resets.autoUseCaption" = "At most one automatic reset per account every 7 days. Only while Codex is in use.";
 "settings.resets.thresholdLabel" = "When the weekly limit reaches";
@@ -353,6 +373,11 @@
 "engine.skip.limitNotBack" = "Codex still reports the limit as reached.";
 "engine.skip.loopGuard" = "Stopped after the maximum number of tries.";
 "engine.skip.runaway" = "Stopped: the last continued turns each ended within a minute.";
+"engine.skip.desktopQueueBusy" = "This chat already has queued messages, so nothing was sent.";
+"engine.skip.desktopNotPickedUp" = "ChatGPT didn't pick up the message, so it was withdrawn.";
+"engine.skip.desktopFolderMissing" = "The chat's project folder no longer exists.";
+"engine.skip.desktopUnsupported" = "This ChatGPT version can't be continued automatically.";
+"engine.skip.desktopExpired" = "This chat waited too long to continue automatically.";
 "engine.cancel.tooLate" = "Too late to cancel: the continue was already sent.";
 
 /* Notifications and engine status (task 11b) */
@@ -378,6 +403,10 @@
 "notify.loopStopped.body" = "A session reached the maximum number of automatic continues.";
 "notify.runawayStopped.title" = "Stopped continuing";
 "notify.runawayStopped.body" = "Continued turns keep ending within a minute, so Limit Guard stopped.";
+"notify.desktopReady.body" = "A ChatGPT chat is waiting. Open it to continue.";
+"notify.desktopReady.title" = "Your limit is back";
+"notify.desktopClosed.body" = "Open ChatGPT and the guarded chat continues.";
+"notify.desktopClosed.title" = "ChatGPT is closed";
 "notify.resetUsed.reset.title" = "Reset credit used";
 "notify.resetUsed.reset.body" = "Your Codex limits were reset.";
 "notify.resetUsed.nothing.title" = "Nothing to reset";
@@ -454,6 +483,19 @@
 "popover.sessions.waitingNotGuarded" = "Waiting (not guarded)";
 "popover.sessions.confirming" = "Continue sent. Waiting for Codex to confirm it.";
 "popover.sessions.unconfirmed" = "Codex didn’t confirm the continue. It isn’t sent again on its own.";
+"popover.desktop.notifyOnly" = "You'll be told when the limit is back.";
+"popover.desktop.manualOnly" = "Continue this chat by hand.";
+"popover.desktop.appClosed" = "ChatGPT is closed. Continues after you open it.";
+"notify.desktopQueued.body" = "Waiting for ChatGPT to start the continue message.";
+"popover.desktop.waitingForFolder" = "Continues once the other session in this folder is done.";
+"popover.desktop.open" = "Open chat";
+"popover.desktop.search" = "Search chats";
+"popover.desktop.showAll" = "All chats…";
+"popover.desktop.noProject" = "No project";
+"popover.desktop.guardHelp" = "Ticked chats are continued automatically after the limit resets.";
+"popover.desktop.empty" = "No recent Codex chat in the ChatGPT app.";
+"popover.sessions.section.desktop" = "ChatGPT desktop";
+"popover.sessions.section.terminal" = "Terminal";
 "popover.sessions.sendAgain" = "Send again";
 "popover.sessions.settled" = "Won’t continue on its own for this stop.";
 "popover.sessions.ambiguous" = "Can’t tell which conversation — continue by hand";

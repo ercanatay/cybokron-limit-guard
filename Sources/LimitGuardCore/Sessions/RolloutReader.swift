@@ -1,5 +1,21 @@
 import Foundation
 
+/// Identifies a rollout's content without reading it: rollouts are only ever appended to.
+struct RolloutFingerprint: Equatable {
+    let size: Int64
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+
+    /// nil when there is no such file.
+    init?(of url: URL) {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return nil }
+        size = info.st_size
+        modifiedSeconds = info.st_mtimespec.tv_sec
+        modifiedNanoseconds = info.st_mtimespec.tv_nsec
+    }
+}
+
 /// Reads the end of a rollout file. Rollouts grow for days (resumed sessions reach tens of MB), so
 /// only the last `maxBytes` are decoded; the thread's `session_meta` is read from the first line.
 public struct RolloutReader {
@@ -7,6 +23,13 @@ public struct RolloutReader {
     static let maxFirstLineBytes = 8 * 1_024 * 1_024
 
     public init() {}
+
+    /// Codex compresses rollouts left alone for about a week to `<name>.jsonl.zst` while the index keeps
+    /// the `.jsonl` path. The system has no public zstd decoder, so such a rollout is only recognised.
+    static func isCompressed(_ url: URL) -> Bool {
+        let files = FileManager.default
+        return !files.fileExists(atPath: url.path) && files.fileExists(atPath: url.path + ".zst")
+    }
 
     /// Events in file order, `sessionMeta` first when the first line is one. Lines that are not JSON
     /// (a partial line at the cut or one still being written) are skipped. Throws on I/O errors.

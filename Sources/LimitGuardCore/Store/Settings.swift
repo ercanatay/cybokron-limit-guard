@@ -9,6 +9,18 @@ public enum AppLanguage: String, Codable, Equatable, CaseIterable {
     }
 }
 
+/// What happens to guarded ChatGPT desktop chats once the limit is back. Only `automatic` ever sends
+/// anything, "Continue now" included.
+public enum DesktopContinueMode: String, Codable, Equatable, CaseIterable, Sendable {
+    case automatic, notifyOnly, off
+
+    /// An unknown or malformed value reads as `off`, the side that never sends anything.
+    public init(from decoder: Decoder) throws {
+        let raw = try? decoder.singleValueContainer().decode(String.self)
+        self = raw.flatMap(DesktopContinueMode.init(rawValue:)) ?? .off
+    }
+}
+
 public struct NotificationToggles: Codable, Equatable {
     public var limitReached = true
     public var limitIsBack = true
@@ -34,6 +46,9 @@ public struct NotificationToggles: Codable, Equatable {
 }
 
 public struct Settings: Codable, Equatable {
+    /// The mode for a file that has none. Only chats the owner ticks are ever continued.
+    public static let defaultDesktopMode: DesktopContinueMode = .automatic
+
     public var noticeAcceptedVersion: Int?
     public var noticeAcceptedAt: Date?
     public var autoContinue = true
@@ -47,6 +62,10 @@ public struct Settings: Codable, Equatable {
     public var showPercentInMenuBar = true
     public var launchAtLogin = true
     public var guardNewTabsAutomatically = false
+    public var desktopMode = Settings.defaultDesktopMode
+    public var guardNewDesktopThreadsAutomatically = false
+    /// Only chats created after this are guarded automatically; meaningless while the switch is off.
+    public var guardNewDesktopThreadsSince: Date?
     public var codexPathOverride: String?
     public var language: AppLanguage = .system
     public var continueTexts: [String: String] = ["tr": "devam et", "en": "continue"]
@@ -71,6 +90,11 @@ public struct Settings: Codable, Equatable {
         showPercentInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showPercentInMenuBar) ?? d.showPercentInMenuBar
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
         guardNewTabsAutomatically = try c.decodeIfPresent(Bool.self, forKey: .guardNewTabsAutomatically) ?? d.guardNewTabsAutomatically
+        // Not `decodeIfPresent`: an explicit null is malformed (`off`), only a missing key gets the default.
+        desktopMode = c.contains(.desktopMode) ? try c.decode(DesktopContinueMode.self, forKey: .desktopMode) : d.desktopMode
+        guardNewDesktopThreadsAutomatically = try c.decodeIfPresent(Bool.self, forKey: .guardNewDesktopThreadsAutomatically)
+            ?? d.guardNewDesktopThreadsAutomatically
+        guardNewDesktopThreadsSince = try c.decodeIfPresent(Date.self, forKey: .guardNewDesktopThreadsSince)
         codexPathOverride = try c.decodeIfPresent(String.self, forKey: .codexPathOverride)
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? d.language
         continueTexts = try c.decodeIfPresent([String: String].self, forKey: .continueTexts) ?? d.continueTexts

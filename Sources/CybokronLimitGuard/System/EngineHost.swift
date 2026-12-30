@@ -38,6 +38,8 @@ final class EngineHost {
     func start() async {
         guard engine == nil else { return }
         syncLoginItem()
+        // Needs no Engine, so it works from the first notification on.
+        notifier.onOpenChat = { [weak self] in self?.openDesktopChat(threadId: $0) }
         notifier.start()
 
         let url = settingsStore.url
@@ -64,6 +66,8 @@ final class EngineHost {
         let delivery = AppServerDelivery(client: AppServerClient(
             transportFactory: { WebSocketTransport.codexProxy(executable: resolve()) },
             clientName: "cybokron-limit-guard", clientVersion: clientVersion))
+        // Always the Codex inside ChatGPT, never the override: it has to match the queue ChatGPT reads.
+        let desktopDelivery = DesktopQueueDelivery(clientName: "cybokron-limit-guard", clientVersion: clientVersion)
         let sessions = SessionScanner(
             index: ThreadIndex(databaseURL: ThreadIndex.locateDatabase() ?? Self.fallbackIndexURL),
             reader: RolloutReader())
@@ -72,17 +76,16 @@ final class EngineHost {
         let engine = Engine(Engine.Dependencies(
             clock: SystemClock(),
             environment: AppEngineEnvironment(notifier: notifier, keepAwake: keepAwake),
-            account: account, sessions: sessions, delivery: delivery,
+            account: account, sessions: sessions, delivery: delivery, desktopDelivery: desktopDelivery,
             dataDirectory: AppPaths.dataDirectory,
             // An unreadable file means defaults: the notice counts as not accepted, so nothing acts.
             settings: { (try? store.load()?.clamped()) ?? Settings() },
             codexVersion: version))
         self.engine = engine
-        notifier.onCancelCountdown = { [weak engine] in engine?.cancelNextAction() }
+        notifier.onCancelCountdown = { [weak engine] in engine?.cancelContinue(threadId: $0) }
         // Only while that continue is still unconfirmed, so a late tap can't start a continue for a later stop.
         notifier.onSendAgain = { [weak engine] threadId in
-            guard let engine, engine.tabs.contains(where: { $0.threadId == threadId && $0.continueStatus == .unconfirmed })
-            else { return }
+            guard let engine, engine.canSendAgain(threadId: threadId) else { return }
             Task { await engine.continueNow(threadId: threadId) }
         }
 
@@ -101,6 +104,14 @@ final class EngineHost {
         onChange?()
     }
 
+    /// "Open chat": shows the chat in ChatGPT. Only ever on the owner's click, as it starts ChatGPT when
+    /// that is closed.
+    func openDesktopChat(threadId: String) {
+        if !ChatGPTApp.openChat(threadId: threadId, using: { NSWorkspace.shared.open($0) }) {
+            Self.logger.error("ChatGPT chat not opened")
+        }
+    }
+
     /// Keep-awake follows at once; the Engine's extra tick waits until the changes stop for a second.
     private func settingsChanged() {
         keepAwake.settingsChanged()
@@ -110,6 +121,18 @@ final class EngineHost {
             guard !Task.isCancelled else { return }
             self?.engine?.wake()
         }
+    }
+
+    /// The part of quitting that can't wait: nothing is sent from here on, and that is saved.
+    func beginTermination() { engine?.beginTermination() }
+
+    /// Quitting has to wait for `prepareForTermination`.
+    var hasQueuedMessages: Bool { engine?.hasQueuedMessages ?? false }
+
+    /// Takes queued messages back before the app quits (see `Engine.prepareForTermination`).
+    func prepareForTermination(timeout: Duration) async {
+        guard let engine, await !engine.prepareForTermination(timeout: timeout) else { return }
+        Self.logger.notice("quitting while a message may still be queued in ChatGPT; the next launch withdraws it")
     }
 
     func stop() {

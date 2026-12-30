@@ -8,8 +8,12 @@ struct PopoverActions {
     var showActivity: () -> Void
     var showChart: () -> Void
     var showAbout: () -> Void
+    /// "All chats…": every ChatGPT desktop chat.
+    var showDesktopChats: () -> Void
     /// "Reset settings…" for an unreadable settings file.
     var resetSettings: () -> Void
+    /// Opens the chat with this thread id in ChatGPT. Rows offer "Open chat" only when this is set.
+    var openDesktopChat: ((String) -> Void)?
 }
 
 /// What a credit row shows under itself after Use Reset.
@@ -38,6 +42,8 @@ final class PopoverModel: ObservableObject {
 
     /// "Continue automatically" from the settings, for the sessions' status text.
     @Published private(set) var autoContinue = true
+    /// What happens to guarded ChatGPT desktop chats, from the settings.
+    @Published private(set) var desktopMode = LimitGuardCore.Settings.defaultDesktopMode
 
     let actions: PopoverActions
     /// Shows the popover again after an alert closed it.
@@ -58,8 +64,9 @@ final class PopoverModel: ObservableObject {
         if settingsUnreadable != unreadable { settingsUnreadable = unreadable }
     }
 
-    func setAutoContinue(_ on: Bool) {
-        if autoContinue != on { autoContinue = on }
+    func follow(_ settings: LimitGuardCore.Settings) {
+        if autoContinue != settings.autoContinue { autoContinue = settings.autoContinue }
+        if desktopMode != settings.desktopMode { desktopMode = settings.desktopMode }
     }
 
     func refreshPermissions() {
@@ -165,7 +172,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     func settingsChanged() {
         showPercent = loadSettings().showPercentInMenuBar
         model.setSettingsUnreadable(settingsStatus() == .unreadable)
-        model.setAutoContinue(loadSettings().autoContinue)
+        model.follow(loadSettings())
         refresh()
     }
 
@@ -254,7 +261,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         guard let button = statusItem.button, !popover.isShown else { return }
         model.refreshPermissions()
         model.setSettingsUnreadable(settingsStatus() == .unreadable)
-        model.setAutoContinue(loadSettings().autoContinue)
+        model.follow(loadSettings())
         // Fixed-height layout: the hosting view's fitting size is the popover's size.
         if let view = popover.contentViewController?.view {
             view.layoutSubtreeIfNeeded()
@@ -288,7 +295,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         popover.behavior = .applicationDefined
         popover.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         model.setSettingsUnreadable(settingsStatus() == .unreadable)
-        model.setAutoContinue(loadSettings().autoContinue)
+        model.follow(loadSettings())
         if let view = popover.contentViewController?.view {
             view.layoutSubtreeIfNeeded()
             popover.contentSize = view.fittingSize

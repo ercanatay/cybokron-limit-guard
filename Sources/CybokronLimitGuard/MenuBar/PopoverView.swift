@@ -73,10 +73,10 @@ private struct EngineSections: View {
                 forecast: engine.forecast.weekly, forecastText: L10n.Chart.forecast,
                 clockTemplate: "EEEdMMMjmm", palette: palette)
             if let next = engine.nextAction {
-                NextActionView(action: next, tabs: engine.tabs, palette: palette) { engine.cancelNextAction() }
+                NextActionView(action: next, tabs: engine.tabs, desktopThreads: engine.desktopThreads, palette: palette) { engine.cancelNextAction() }
             }
             ResetCreditsView(engine: engine, model: model, isReadOnly: isReadOnly, palette: palette)
-            GuardedTabsView(engine: engine, model: model, isReadOnly: isReadOnly, palette: palette)
+            GuardedTabsView(engine: engine, model: model, isReadOnly: isReadOnly, palette: palette, closePopover: closePopover)
         }
         .padding(PanelMetrics.l)
     }
@@ -154,7 +154,8 @@ private struct EngineSections: View {
         let state = PopoverStatus.make(
             engineRunning: true, codexFound: model.codexFound, hasSnapshot: engine.snapshot != nil,
             readFailure: engine.readFailure, isPaused: engine.isPaused, tabCount: engine.tabs.count,
-            guardedCount: engine.tabs.filter(\.isGuarded).count)
+            guardedCount: engine.tabs.filter(\.isGuarded).count,
+            guardedDesktopCount: engine.desktopThreads.filter(\.isGuarded).count)
         switch state {
         case .starting:
             StatusLine(text: L10n.EngineStatus.starting, symbol: "hourglass", tint: palette.secondaryText, palette: palette)
