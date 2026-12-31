@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
+### Changed
+
+- ChatGPT desktop chats that share a project folder (including nested folders) with another busy session
+  wait for it. Until now only the very same folder counted. A session in a wide folder, such as your home
+  folder, holds back every chat inside it; chats without a project share a folder with nobody.
+
+### Fixed
+
+- **Cancel** while **Continue now** is still reading the limits now really stops it, in Terminal and in
+  ChatGPT desktop chats. It was logged as cancelled, but the message went out.
+- **Cancel** on an old countdown notification no longer ends a later stop of the same session.
+- Every **Cancel** leaves exactly one entry in the activity log, also when ChatGPT had already taken the
+  message or adding it had failed.
+
 ## [0.2.0] - 2026-12-30
 
 ChatGPT Desktop support is **experimental**: it relies on a Codex queue API that can change with
@@ -77,6 +93,7 @@ First release (Phase 1: Codex CLI).
 - Project documentation: README, SECURITY, CONTRIBUTING, AGENTS.
 - Project scaffold: SwiftPM and XcodeGen builds, string tables and CI.
 
+[0.2.1]: https://github.com/ercanatay/cybokron-limit-guard/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ercanatay/cybokron-limit-guard/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/ercanatay/cybokron-limit-guard/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ercanatay/cybokron-limit-guard/releases/tag/v0.1.0

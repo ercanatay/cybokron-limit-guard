@@ -66,7 +66,7 @@ struct ChatGPTAppTests {
     }
 
     @Test func notesHaveTheirButtons() {
-        #expect(EngineNote.continueCountdown(threadId: "a", seconds: 5).action == .cancelCountdown)
+        #expect(EngineNote.continueCountdown(threadId: "a", turnId: "turn-1", seconds: 5).action == .cancelCountdown)
         #expect(EngineNote.unconfirmed(threadId: "a").action == .sendAgain)
         #expect(EngineNote.desktopClosed(threadId: "a").action == .openChat)
         #expect(EngineNote.limitIsBack.action == nil)
@@ -95,7 +95,7 @@ struct NotificationIdentifierTests {
     }
 
     @Test func aSessionEndsOnlyItsOwnCountdown() {
-        let a = EngineNote.continueCountdown(threadId: "a", seconds: 10), b = EngineNote.continueCountdown(threadId: "b", seconds: 10)
+        let a = EngineNote.continueCountdown(threadId: "a", turnId: "turn-1", seconds: 10), b = EngineNote.continueCountdown(threadId: "b", turnId: "turn-1", seconds: 10)
         #expect(shown([a, b]) == [a, b])
         for note in Self.ending("b") {
             #expect(shown([a, b, note]) == [a, note])
@@ -105,12 +105,25 @@ struct NotificationIdentifierTests {
     }
 
     @Test func aCountdownReplacesTheSessionsLastOne() {
-        let first = EngineNote.continueCountdown(threadId: "a", seconds: 10), again = EngineNote.continueCountdown(threadId: "a", seconds: 5)
+        let first = EngineNote.continueCountdown(threadId: "a", turnId: "turn-1", seconds: 10), again = EngineNote.continueCountdown(threadId: "a", turnId: "turn-1", seconds: 5)
         #expect(shown([first, again]) == [again])
     }
 
+    /// Through the notification center and back: the thread always, the stop only for a countdown.
+    @Test func theButtonKnowsItsStop() throws {
+        let countdown = try #require(NotificationTarget(.continueCountdown(threadId: "a", turnId: "turn-1", seconds: 10)))
+        #expect(countdown.threadId == "a" && countdown.turnId == "turn-1")
+        #expect(NotificationTarget(userInfo: countdown.userInfo) == countdown)
+        let ready = try #require(NotificationTarget(.desktopReady(threadId: "a")))
+        #expect(ready.turnId == nil)
+        #expect(NotificationTarget(userInfo: ready.userInfo) == ready)
+        // From before the stop was carried along.
+        #expect(NotificationTarget(userInfo: ["threadId": "a"])?.turnId == nil)
+        #expect(NotificationTarget(.limitIsBack) == nil && NotificationTarget(userInfo: [:]) == nil)
+    }
+
     @Test func otherNotesLeaveCountdownsAlone() {
-        let countdown = EngineNote.continueCountdown(threadId: "a", seconds: 10)
+        let countdown = EngineNote.continueCountdown(threadId: "a", turnId: "turn-1", seconds: 10)
         for note in [EngineNote.limitReached, .limitIsBack, .desktopReady(threadId: "a"), .readOnly("r")] {
             #expect(note.notificationIdentifier == nil && note.endedCountdownIdentifier == nil)
             #expect(shown([countdown, note]) == [countdown, note])

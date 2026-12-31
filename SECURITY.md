@@ -48,8 +48,8 @@ SHA-256 and its code signature before it is installed).
 
 - If both ChatGPT and Limit Guard quit within the 120 seconds and ChatGPT is opened first, a queued
   message can still run.
-- Chats are held back only for other sessions in the *same* folder; nested folders count as
-  separate.
+- Chats are held back only for other sessions that share their project folder (including nested
+  folders). Terminal sessions never wait for a chat.
 - A queued message is not watched by v0.1.1 or earlier: quit the app normally before going back to
   an older version.
 

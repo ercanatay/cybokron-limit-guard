@@ -82,7 +82,7 @@ final class EngineHost {
             settings: { (try? store.load()?.clamped()) ?? Settings() },
             codexVersion: version))
         self.engine = engine
-        notifier.onCancelCountdown = { [weak engine] in engine?.cancelContinue(threadId: $0) }
+        notifier.onCancelCountdown = { [weak engine] in engine?.cancelContinue(threadId: $0.threadId, turnId: $0.turnId) }
         // Only while that continue is still unconfirmed, so a late tap can't start a continue for a later stop.
         notifier.onSendAgain = { [weak engine] threadId in
             guard let engine, engine.canSendAgain(threadId: threadId) else { return }

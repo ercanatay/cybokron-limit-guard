@@ -16,6 +16,33 @@ public enum NotificationAction: String, CaseIterable, Sendable {
     }
 }
 
+/// What a notification's button acts on, as carried by the notification itself. It may be pressed much later.
+public struct NotificationTarget: Equatable, Sendable {
+    private static let threadIdKey = "threadId", turnIdKey = "turnId"
+
+    public var threadId: String
+    /// The stop a countdown was about; nil for the other notes.
+    public var turnId: String?
+
+    public init?(_ note: EngineNote) {
+        guard let threadId = note.threadId else { return nil }
+        self.threadId = threadId
+        if case let .continueCountdown(_, turnId, _) = note { self.turnId = turnId }
+    }
+
+    public init?(userInfo: [AnyHashable: Any]) {
+        guard let threadId = userInfo[Self.threadIdKey] as? String else { return nil }
+        self.threadId = threadId
+        turnId = userInfo[Self.turnIdKey] as? String
+    }
+
+    public var userInfo: [String: String] {
+        var info = [Self.threadIdKey: threadId]
+        info[Self.turnIdKey] = turnId
+        return info
+    }
+}
+
 extension EngineNote {
     /// The session's countdown is over with this note: sent, skipped, stopped or waiting for ChatGPT.
     var endsCountdown: Bool {
@@ -28,7 +55,7 @@ extension EngineNote {
     /// The identifier of this note's notification; nil for one that never replaces another. A session has at
     /// most one countdown notification, and sessions never share one: its Cancel would be lost.
     public var notificationIdentifier: String? {
-        guard case let .continueCountdown(threadId, _) = self else { return nil }
+        guard case let .continueCountdown(threadId, _, _) = self else { return nil }
         return Self.countdownIdentifier(threadId)
     }
 

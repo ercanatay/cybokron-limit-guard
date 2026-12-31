@@ -77,6 +77,17 @@ public enum TabMatcher {
         match(tabs: [tab], threads: threads, loadedThreadCwds: loadedThreadCwds, knownThreadIds: knownThreadIds)[tab.ref]
     }
 
+    /// ChatGPT's chats without a project work in `/`.
+    static func isProjectless(_ cwd: String) -> Bool { ["", "/"].contains(normalize(cwd)) }
+
+    /// Whether one project folder is the other or lies anywhere inside it: `/p` and `/p/sub`, not `/p` and
+    /// `/p2`. Without a project there is no folder to share, although everything lies inside `/`.
+    static func isNested(_ a: String, _ b: String) -> Bool {
+        guard !isProjectless(a), !isProjectless(b) else { return false }
+        let a = (normalize(a) as NSString).pathComponents, b = (normalize(b) as NSString).pathComponents
+        return a.starts(with: b) || b.starts(with: a)
+    }
+
     static func normalize(_ path: String) -> String {
         let standard = (path as NSString).standardizingPath
         return standard.count > 1 && standard.hasSuffix("/") ? String(standard.dropLast()) : standard
