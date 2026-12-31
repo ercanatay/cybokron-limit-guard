@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cancel** while **Continue now** is still reading the limits now really stops it, in Terminal and in
+  ChatGPT desktop chats. It was logged as cancelled, but the message went out.
+- **Cancel** on an old countdown notification no longer ends a later stop of the same session.
+- Every **Cancel** leaves exactly one entry in the activity log, also when ChatGPT had already taken the
+  message.
+
 ## [0.2.0] - 2026-12-30
 
 ChatGPT Desktop support is **experimental**: it relies on a Codex queue API that can change with

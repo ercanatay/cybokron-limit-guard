@@ -448,7 +448,11 @@ failed limits read counts as a closed gate. The pending delivery is saved, then 
   turning desktop chats off drops such requests.
 - Cancel, in the menu or on a notification whose countdown is long over, always ends the session's current
   stop, whatever it waits for (a readable limit, its folder, ChatGPT, another try, its turn). It never touches
-  another session, and each session has a countdown notification of its own.
+  another session, and each session has a countdown notification of its own. That notification carries the turn
+  id of its stop: once the session rests on a later stop, its Cancel does nothing and is not logged.
+- "Continue now" can be cancelled until the message is written down, in a Terminal too: nothing is sent then.
+- A cancel leaves one entry in the activity log: "cancelled", or "too late" when the message was sent or had
+  left the queue without being taken back.
 - The countdown is told again unless it starts over within 2 minutes of the last one, and after 10 minutes in
   any case. No countdown starts while the last limits read failed.
 - An add that failed and changed nothing is tried again after 30 s and 120 s, then given up.

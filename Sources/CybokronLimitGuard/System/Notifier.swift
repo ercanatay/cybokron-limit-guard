@@ -9,10 +9,9 @@ import UserNotifications
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private nonisolated static let logger = Logger(subsystem: "com.cybokron.limitguard", category: "notifier")
     private static let explainedKey = "notifications.permissionExplained"
-    private nonisolated static let threadIdKey = "threadId"
 
-    /// Called with the thread id when the owner presses "Cancel" on the countdown notification.
-    var onCancelCountdown: ((String) -> Void)?
+    /// Called with the session and its stop when the owner presses "Cancel" on the countdown notification.
+    var onCancelCountdown: ((NotificationTarget) -> Void)?
     /// Called with the thread id when the owner presses "Send again" on an unconfirmed continue (D24).
     var onSendAgain: ((String) -> Void)?
     /// Called with the thread id when the owner presses "Open chat" on a waiting ChatGPT desktop chat.
@@ -83,7 +82,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.title = text.title
         content.body = text.body
         if let action = note.action { content.categoryIdentifier = action.category }
-        if let threadId = note.threadId { content.userInfo = [Self.threadIdKey: threadId] }
+        if let target = NotificationTarget(note) { content.userInfo = target.userInfo }
         let identifier = note.notificationIdentifier ?? UUID().uuidString
         // Only this session's: another one's Cancel has to stay.
         if let ended = note.endedCountdownIdentifier { center.removeDeliveredNotifications(withIdentifiers: [ended]) }
@@ -101,7 +100,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case .limitIsBack: return L10n.Notify.limitIsBack
         case .desktopReady: return L10n.Notify.desktopReady
         case .desktopClosed: return L10n.Notify.desktopClosed
-        case let .continueCountdown(_, seconds): return L10n.Notify.countdown(seconds)
+        case let .continueCountdown(_, _, seconds): return L10n.Notify.countdown(seconds)
         case .continueSent: return L10n.Notify.continueSent
         case let .continueSkipped(_, reason): return L10n.Notify.continueSkipped(reason)
         case .unconfirmed: return L10n.Notify.unconfirmed
@@ -128,13 +127,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     ) async {
         // Nil for a click on the notification itself.
         guard let action = NotificationAction(rawValue: response.actionIdentifier) else { return }
-        // `userInfo` isn't Sendable: take the id out before going to the main actor.
-        let threadId = response.notification.request.content.userInfo[Self.threadIdKey] as? String
+        // `userInfo` isn't Sendable: take the target out before going to the main actor.
+        guard let target = NotificationTarget(userInfo: response.notification.request.content.userInfo) else { return }
         await MainActor.run {
             switch action {
-            case .cancelCountdown: if let threadId { onCancelCountdown?(threadId) }
-            case .sendAgain: if let threadId { onSendAgain?(threadId) }
-            case .openChat: if let threadId { onOpenChat?(threadId) }
+            case .cancelCountdown: onCancelCountdown?(target)
+            case .sendAgain: onSendAgain?(target.threadId)
+            case .openChat: onOpenChat?(target.threadId)
             }
         }
     }

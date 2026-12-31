@@ -32,7 +32,8 @@ public enum EngineNote: Equatable, Sendable {
     case desktopReady(threadId: String)
     /// The limit is back, but ChatGPT is closed; the guarded chat continues once the owner opens it (D39).
     case desktopClosed(threadId: String)
-    case continueCountdown(threadId: String, seconds: Int)
+    /// `turnId`: the stop it is about. Its Cancel is not meant for a later one.
+    case continueCountdown(threadId: String, turnId: String, seconds: Int)
     case continueSent(threadId: String)
     case continueSkipped(threadId: String, reason: String)
     case unconfirmed(threadId: String)
@@ -75,7 +76,7 @@ public enum EngineNote: Equatable, Sendable {
 
     public var threadId: String? {
         switch self {
-        case let .continueCountdown(id, _), let .continueSent(id), let .continueSkipped(id, _),
+        case let .continueCountdown(id, _, _), let .continueSent(id), let .continueSkipped(id, _),
              let .unconfirmed(id), let .loopStopped(id), let .runawayStopped(id), let .desktopReady(id),
              let .desktopClosed(id):
             return id
@@ -88,7 +89,7 @@ public enum EngineNote: Equatable, Sendable {
         switch self {
         case .limitStillReached: return "still reached after resetsAt + 1 h"
         case .desktopClosed: return Localization.string("notify.desktopClosed.title", "ChatGPT is closed")
-        case let .continueCountdown(_, seconds): return "countdown \(seconds) s"
+        case let .continueCountdown(_, _, seconds): return "countdown \(seconds) s"
         case let .continueSkipped(_, reason): return reason
         case let .resetUsed(outcome): return "outcome \(outcome)"
         case let .resetResultUnknown(creditId): return "unknown result for credit \(creditId)"

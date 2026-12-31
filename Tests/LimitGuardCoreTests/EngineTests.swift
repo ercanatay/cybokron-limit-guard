@@ -285,7 +285,7 @@ struct EngineTests {
         h.limits(limitsJSON(allowed: true, five: 0, fiveResets: t0.addingTimeInterval(6 * 3600)))
         await h.engine.tick()
         #expect(h.turnStarts().isEmpty)
-        #expect(h.notes.contains(.continueCountdown(threadId: "th1", seconds: 10)))
+        #expect(h.notes.contains(.continueCountdown(threadId: "th1", turnId: "turn-1", seconds: 10)))
         #expect(h.engine.nextAction == NextAction(kind: .countdown(until: t0.addingTimeInterval(3610), threadId: "th1", text: "devam et")))
 
         h.clock.advance(by: 10)
@@ -306,7 +306,7 @@ struct EngineTests {
         h.standardWaitingSetup()
         h.limits(limitsJSON(allowed: true, five: 0))
         await h.engine.tick()
-        #expect(h.notes.contains(.continueCountdown(threadId: "th1", seconds: 10)))
+        #expect(h.notes.contains(.continueCountdown(threadId: "th1", turnId: "turn-1", seconds: 10)))
 
         h.sessions.current.value = [waiting(activity: true)]
         h.clock.advance(by: 10)
@@ -599,7 +599,7 @@ struct EngineTests {
         h.standardWaitingSetup()
         h.limits(limitsJSON(allowed: true, five: 0))
         await h.engine.tick()
-        #expect(h.notes.contains(.continueCountdown(threadId: "th1", seconds: 10)))
+        #expect(h.notes.contains(.continueCountdown(threadId: "th1", turnId: "turn-1", seconds: 10)))
         h.daemon.scriptError("thread/loaded/list", code: -32000, message: "no daemon")
         h.clock.advance(by: 10)
         await h.engine.tick()
@@ -1154,8 +1154,14 @@ private final class DesktopEnvironment: EngineEnvironment, @unchecked Sendable {
     let notes = Box<[EngineNote]>([])
     let keepAwake = Box<[Bool]>([])
 
+    /// Runs while a notification is handed over.
+    let duringNotify = Box<(@MainActor @Sendable () async -> Void)?>(nil)
+
     func terminalTabs() async -> [TerminalTab]? { tabs.value }
-    func notify(_ note: EngineNote) async { notes.value.append(note) }
+    func notify(_ note: EngineNote) async {
+        notes.value.append(note)
+        if let during = duringNotify.value { await during() }
+    }
     func setKeepAwake(_ on: Bool) async { keepAwake.value.append(on) }
     func desktopApp() async -> DesktopAppStatus { app.value }
 
@@ -3418,7 +3424,7 @@ struct EngineDesktopDeliveryTests {
             .init(id: "chat"),
             .init(id: "other", stoppedAt: t0.addingTimeInterval(-60), cwd: "/q", updatedAt: t0.addingTimeInterval(-60)),
         ], countdown: 10)
-        #expect(h.notes.contains(.continueCountdown(threadId: "chat", seconds: 10)))
+        #expect(h.notes.contains(.continueCountdown(threadId: "chat", turnId: "turn-1", seconds: 10)))
         delivery.enqueueError.value = DesktopQueueError.failed("no")
         await step(h, 10)
         delivery.enqueueError.value = nil
@@ -3569,6 +3575,346 @@ struct EngineDesktopDeliveryTests {
         #expect(try pending(h).withdrawnAt != nil && pending(h).leftQueueAt == nil)
     }
 
+    // MARK: Cancel during "Continue now"
+
+    /// A Terminal session and a chat, both on a stop, not guarded.
+    private func manualHarness() async throws -> (DesktopHarness, FakeDesktopDelivery) {
+        let delivery = FakeDesktopDelivery()
+        let h = try DesktopHarness(desktop: delivery)
+        try h.put(.init(id: "tui", originator: "codex-tui"))
+        try h.put(.init(id: "chat", cwd: "/q"))
+        h.env.tabs.value = [tab()]
+        h.loaded(["tui"])
+        h.limits(open)
+        await h.engine.tick()
+        return (h, delivery)
+    }
+
+    private func cancels(_ h: DesktopHarness) throws -> [String?] {
+        try h.activity().filter { $0.kind == .continueCancelled }.map(\.detail)
+    }
+
+    private static let tooLate = "Too late to cancel: the continue was already sent."
+
+    /// "Continue now", with `body` at the moment the limits are being read.
+    private func continueNow(_ id: String, in h: DesktopHarness, whileReading body: () async throws -> Void) async throws {
+        let reads = h.limitReads
+        h.account.hold(limitsMethod)
+        let sending = Task { await h.engine.continueNow(threadId: id) }
+        try await waitUntil { h.limitReads > reads }
+        try await body()
+        h.account.release()
+        await sending.value
+    }
+
+    /// Nothing has been sent yet, so the Cancel counts, wherever the request is: behind a tick that reads the
+    /// limits, reading them itself, or at its last look before the send.
+    @Test(arguments: ["tui", "chat"], ["row", "menu", "behind a tick", "last look"])
+    func cancelDuringContinueNowSendsNothing(id: String, when: String) async throws {
+        let (h, delivery) = try await manualHarness()
+        let press = {
+            // Pressed twice, logged once.
+            for _ in 0..<2 { if when == "menu" { h.engine.cancelNextAction() } else { h.engine.cancelContinue(threadId: id) } }
+        }
+        switch when {
+        case "behind a tick":
+            let reads = h.limitReads
+            h.account.hold(limitsMethod)
+            h.clock.advance(by: 600)
+            let ticking = Task { await h.engine.tick() }
+            try await waitUntil { h.limitReads > reads }
+            let sending = Task { await h.engine.continueNow(threadId: id) }
+            try await Task.sleep(for: .milliseconds(20))
+            press()
+            h.account.release()
+            await ticking.value
+            await sending.value
+        case "last look" where id == "chat":
+            h.env.duringFolderCheck.value = press
+            await h.engine.continueNow(threadId: id)
+            h.env.duringFolderCheck.value = nil
+        case "last look":
+            let list = "thread/loaded/list"
+            var lists = 0
+            let count = { h.daemon.requests.filter { $0.method == list }.count }
+            let sending = Task {
+                try await continueNow(id, in: h) {
+                    lists = count()
+                    h.daemon.hold(list)
+                }
+            }
+            try await waitUntil { lists > 0 && count() > lists }
+            press()
+            h.daemon.release()
+            try await sending.value
+        default:
+            try await continueNow(id, in: h, whileReading: press)
+        }
+        #expect(h.writes.isEmpty && delivery.enqueueCalls.value == 0)
+        #expect(h.skips(id).isEmpty)
+        #expect(try cancels(h) == [nil])
+
+        // Another press is another request, and the other session never noticed.
+        await h.engine.continueNow(threadId: id)
+        await h.engine.continueNow(threadId: id == "tui" ? "chat" : "tui")
+        #expect(h.writes == ["turn/start"] && h.sent == ["chat"])
+        #expect(try cancels(h) == [nil])
+    }
+
+    /// The owner cancels and goes on by hand: there is nothing more to say about the request.
+    @Test func cancelledRequestEndsWithoutANote() async throws {
+        let (h, _) = try await manualHarness()
+        h.limits(closed)
+        try await continueNow("tui", in: h) { h.engine.cancelContinue(threadId: "tui") }
+        try h.startTurn("tui")
+        try await continueNow("tui", in: h) { h.engine.cancelContinue(threadId: "tui") }
+        #expect(h.skips("tui").isEmpty)
+        #expect(try cancels(h) == [nil, nil])
+    }
+
+    /// One Cancel is for one session: the "Continue now" of the other one that waits at the same time is sent.
+    @Test(arguments: ["tui", "chat"])
+    func cancelDuringContinueNowLeavesTheOtherOne(cancelled: String) async throws {
+        let (h, delivery) = try await manualHarness()
+        var other: Task<Void, Never>?
+        try await continueNow("tui", in: h) {
+            other = Task { await h.engine.continueNow(threadId: "chat") }
+            // It has asked by then, and waits for its turn.
+            try await Task.sleep(for: .milliseconds(20))
+            h.engine.cancelContinue(threadId: cancelled)
+        }
+        await other?.value
+        #expect(h.writes == (cancelled == "tui" ? [] : ["turn/start"]))
+        #expect(delivery.enqueueCalls.value == (cancelled == "chat" ? 0 : 1))
+        #expect(try cancels(h) == [nil])
+    }
+
+    /// The countdown runs and the owner doesn't want to wait for it, then changes their mind: that ends both.
+    @Test func cancelEndsTheCountdownAndContinueNow() async throws {
+        let (h, delivery) = try await harness(countdown: 10)
+        try await continueNow("chat", in: h) { h.engine.cancelContinue(threadId: "chat", turnId: "turn-1") }
+        await h.run(for: 300, step: 10)
+        #expect(delivery.enqueueCalls.value == 0)
+        #expect(try cancels(h) == [nil])
+        #expect(h.desktop("chat")?.continueStatus == .settled)
+    }
+
+    /// "Send again" for a message whose first try nobody confirmed. What is cancelled is the second one.
+    @Test func cancelDuringSendAgain() async throws {
+        let (h, delivery) = try await harness()
+        delivery.queues.value = [:]
+        await h.run(for: 300)
+        #expect(h.desktop("chat")?.continueStatus == .unconfirmed)
+        #expect(try pending(h).leftQueueAt != nil)
+        try await continueNow("chat", in: h) { h.engine.cancelContinue(threadId: "chat") }
+        #expect(h.sent == ["chat"])
+        #expect(try cancels(h) == [nil])
+    }
+
+    /// Codex has the message, and the owner is just being told.
+    @Test func cancelRightAfterTheSendIsTooLate() async throws {
+        let (h, _) = try await manualHarness()
+        h.env.duringNotify.value = { h.engine.cancelContinue(threadId: "tui") }
+        await h.engine.continueNow(threadId: "tui")
+        #expect(h.writes == ["turn/start"])
+        #expect(try cancels(h) == [Self.tooLate])
+    }
+
+    /// The request waits for the folder on a stop that is over; the Cancel is about the chat's new one, too.
+    @Test func cancelEndsTheWaitAndANewerStop() async throws {
+        let (h, delivery) = try await harness(limits: closed)
+        try h.put(.init(id: "busy", stoppedAt: nil))
+        try h.startTurn("busy")
+        h.limits(open)
+        await h.engine.continueNow(threadId: "chat")
+        #expect(h.desktop("chat")?.continueStatus == .waitingForFolder)
+        h.clock.advance(by: 600)
+        try h.put(.init(id: "chat", stoppedAt: h.clock.now, turn: "turn-2"))
+        try h.startTurn("busy", turn: "b")
+        let reads = h.limitReads
+        h.account.hold(limitsMethod)
+        let ticking = Task { await h.engine.tick() }
+        try await waitUntil { h.limitReads > reads }
+        h.engine.cancelContinue(threadId: "chat")
+        h.account.release()
+        await ticking.value
+        try h.endTurn("busy", turn: "b", limit: false)
+        await h.run(for: 300)
+        #expect(try h.state().settledStops == ["chat": "turn-2"])
+        #expect(try cancels(h) == [nil])
+        #expect(delivery.enqueueCalls.value == 0)
+    }
+
+    /// The folder is free again and the request that waited for it is about to be sent.
+    @Test func cancelWhenTheWaitForTheFolderEnds() async throws {
+        let (h, delivery) = try await harness(limits: closed)
+        try h.put(.init(id: "busy", stoppedAt: nil))
+        try h.startTurn("busy")
+        h.limits(open)
+        await h.engine.continueNow(threadId: "chat")
+        #expect(h.desktop("chat")?.continueStatus == .waitingForFolder)
+        try h.endTurn("busy", limit: false)
+        h.env.duringFolderCheck.value = { h.engine.cancelContinue(threadId: "chat") }
+        await h.run(for: 300)
+        #expect(delivery.enqueueCalls.value == 0)
+        #expect(try cancels(h) == [nil])
+    }
+
+    // MARK: Cancel on an old notification
+
+    private func press(_ note: EngineNote, _ h: DesktopHarness) throws {
+        let target = try #require(NotificationTarget(note).flatMap { NotificationTarget(userInfo: $0.userInfo) })
+        h.engine.cancelContinue(threadId: target.threadId, turnId: target.turnId)
+    }
+
+    private func countdownNotes(_ h: DesktopHarness) -> [EngineNote] {
+        h.notes.filter { if case .continueCountdown = $0 { return true } else { return false } }
+    }
+
+    /// The countdown's notification stayed on the screen, the session went on and hit the limit again. Its
+    /// Cancel is about the first stop; the one on the new notification is about the second.
+    @Test(arguments: ["chat", "tui"], [false, true])
+    func oldCancelLeavesALaterStopAlone(id: String, currentToo: Bool) async throws {
+        let (h, delivery) = try await manualHarness()
+        h.settings.value.countdownSeconds = 10
+        if id == "chat" { h.engine.setDesktopGuarded(id, true) } else { h.engine.setGuarded(ref(), true) }
+        await step(h, 10)
+        let old = try #require(countdownNotes(h).last)
+        h.limits(closed)
+        await step(h, 10)
+        // The owner went on by hand.
+        try h.startTurn(id, turn: "turn-2")
+        await step(h, 60)
+        try press(old, h)
+        try h.endTurn(id, turn: "turn-2", limit: true)
+        await step(h, 30)
+        // While it waits for the limit, and during its countdown.
+        try press(old, h)
+        h.limits(open)
+        await step(h, 60)
+        #expect(countdownNotes(h).count == 2)
+        let shown = h.engine.nextAction
+        try press(old, h)
+        #expect(h.engine.nextAction == shown && shown != nil)
+        #expect(try h.state().settledStops.isEmpty && cancels(h).isEmpty)
+        if currentToo {
+            try press(try #require(countdownNotes(h).last), h)
+            #expect(try h.state().settledStops == [id: "turn-2"])
+            #expect(try cancels(h) == [nil])
+        }
+        await step(h, 10)
+        #expect(h.writes.count + delivery.enqueueCalls.value == (currentToo ? 0 : 1))
+        // Nor does it take back the message of the later stop.
+        try press(old, h)
+        await step(h, 10)
+        #expect(delivery.withdrawals.value.isEmpty)
+        #expect(try cancels(h).count == (currentToo ? 1 : 0))
+    }
+
+    /// Neither "Continue now" for the later stop nor its wait for the folder.
+    @Test(arguments: [true, false])
+    func oldCancelLeavesALaterRequestAlone(waitsForFolder: Bool) async throws {
+        let (h, _) = try await harness([.init(id: "chat", turn: "turn-2")], limits: closed)
+        h.engine.setDesktopGuarded("chat", false)
+        let old = EngineNote.continueCountdown(threadId: "chat", turnId: "turn-1", seconds: 10)
+        try h.put(.init(id: "busy", stoppedAt: nil, cwd: waitsForFolder ? "/p" : "/q"))
+        try h.startTurn("busy")
+        h.limits(open)
+        try await continueNow("chat", in: h) { try press(old, h) }
+        try press(old, h)
+        try h.endTurn("busy", limit: false)
+        await step(h, 30)
+        #expect(h.sent == ["chat"])
+        #expect(try cancels(h).isEmpty)
+    }
+
+    // MARK: Every Cancel is answered once
+
+    /// The limit closed again and the message was to be taken back, but it had left the queue already.
+    @Test func cancelAfterTheMessageLeftTheQueueIsTooLate() async throws {
+        let (h, delivery) = try await harness()
+        h.limits(closed)
+        delivery.queues.value = [:]
+        await step(h, 40)
+        #expect(try pending(h).leftQueueAt != nil && pending(h).withdrawal == .limitClosed)
+        h.engine.cancelContinue(threadId: "chat")
+        h.engine.cancelContinue(threadId: "chat")
+        #expect(try cancels(h) == [Self.tooLate])
+        try h.startTurn("chat", clientId: delivery.added.value[0].clientMessageId)
+        await step(h, 10)
+        #expect(h.notes.contains(.continueSent(threadId: "chat")))
+        #expect(try cancels(h) == [Self.tooLate])
+    }
+
+    /// A turn has started that must be ours, but its message isn't in the rollout yet. The countdown's
+    /// notification is about exactly that stop.
+    @Test func cancelWhileTheTurnStartsIsTooLate() async throws {
+        let (h, delivery) = try await harness(countdown: 10)
+        let note = try #require(countdownNotes(h).last)
+        await step(h, 10)
+        delivery.queues.value = [:]
+        try h.startTurn("chat")
+        await step(h, 5)
+        try press(note, h)
+        await step(h, 10)
+        #expect(try cancels(h) == [Self.tooLate])
+    }
+
+    /// The Cancel comes while the queue is asked to give the message back.
+    @Test(arguments: [true, false])
+    func cancelDuringTheWithdrawalIsAnsweredOnce(isStillThere: Bool) async throws {
+        let (h, delivery) = try await harness()
+        h.limits(closed)
+        if !isStillThere { delivery.queues.value = [:] }
+        delivery.duringWithdraw.value = { @MainActor in
+            h.engine.cancelContinue(threadId: "chat")
+            h.engine.cancelContinue(threadId: "chat")
+        }
+        await step(h, 40)
+        #expect(delivery.withdrawals.value.count == 1)
+        h.limits(open)
+        await h.run(for: 60, step: 10)
+        #expect(try cancels(h) == [isStillThere ? nil : Self.tooLate])
+        h.engine.cancelContinue(threadId: "chat")
+        await h.run(for: 600)
+        #expect(h.sent == ["chat"])
+        #expect(try cancels(h).count == 1)
+    }
+
+    /// It is taken back for a reason of its own already: the owner's word is the one that is written down.
+    @Test func cancelDuringAFinalWithdrawalIsAnswered() async throws {
+        let (h, delivery) = try await harness()
+        delivery.withdrawError.value = DesktopQueueError.outcomeUnknown("lost")
+        await h.run(for: 130, step: 10)
+        #expect(try pending(h).withdrawal == .notPickedUp)
+        h.engine.cancelContinue(threadId: "chat")
+        delivery.withdrawError.value = nil
+        await h.run(for: 60, step: 10)
+        #expect(try cancels(h) == [nil])
+        #expect(h.skips().isEmpty)
+        #expect(h.sent == ["chat"])
+    }
+
+    /// The answer to the add was lost and no queue has the message.
+    @Test func cancelOfAMessageThatNeverArrivedIsAnswered() async throws {
+        let (h, delivery) = try await harness(countdown: 10)
+        delivery.lostAdd.value = .notAdded
+        await step(h, 10)
+        h.engine.cancelContinue(threadId: "chat")
+        await h.run(for: 600)
+        #expect(try cancels(h) == [nil])
+        #expect(delivery.enqueueCalls.value == 1)
+    }
+
+    @Test func cancelOfASentTerminalContinueIsTooLate() async throws {
+        let (h, _) = try await manualHarness()
+        await h.engine.continueNow(threadId: "tui")
+        #expect(h.writes == ["turn/start"])
+        h.engine.cancelContinue(threadId: "tui")
+        h.engine.cancelContinue(threadId: "tui")
+        #expect(try cancels(h) == [Self.tooLate])
+    }
+
     // MARK: Several chats
 
     @Test func sameFolderChatsContinueOneAtATime() async throws {
@@ -3628,7 +3974,7 @@ struct EngineDesktopDeliveryTests {
         h.engine.setDesktopGuarded("chat", true)
         h.limits(open)
         await h.engine.tick()
-        #expect(h.notes.contains(.continueCountdown(threadId: "tui", seconds: 10)))
+        #expect(h.notes.contains(.continueCountdown(threadId: "tui", turnId: "turn-1", seconds: 10)))
         #expect(h.countdowns == 1)
         await step(h, 10)
         #expect(h.writes == ["turn/start"])

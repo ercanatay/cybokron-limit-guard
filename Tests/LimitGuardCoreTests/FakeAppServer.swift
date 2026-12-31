@@ -29,6 +29,8 @@ final class FakeAppServer: AppServerTransport, @unchecked Sendable {
     private var _onRequest: (@Sendable (Request) -> Void)?
     private var _sentLines: [String] = []
     private var _requests: [Request] = []
+    private var heldMethod: String?
+    private var heldPayloads: [String] = []
     private var _started = false
     private var _stopped = false
 
@@ -53,6 +55,18 @@ final class FakeAppServer: AppServerTransport, @unchecked Sendable {
     /// Replies for the next requests to `method`, in order; afterwards the regular script applies.
     func scriptQueue(_ method: String, _ replies: [Reply]) {
         lock.withLock { queues[method] = replies.map { Script(reply: $0, delay: .zero) } }
+    }
+
+    /// Requests for `method` get no answer before `release()`.
+    func hold(_ method: String) { lock.withLock { heldMethod = method } }
+
+    func release() {
+        let payloads = lock.withLock { () -> [String] in
+            defer { heldPayloads = [] }
+            heldMethod = nil
+            return heldPayloads
+        }
+        DispatchQueue.global().async { [weak self] in payloads.forEach { self?.onLine?(Data($0.utf8)) } }
     }
 
     func script(_ method: String, result: String = "{}", delay: Duration = .zero) {
@@ -115,6 +129,12 @@ final class FakeAppServer: AppServerTransport, @unchecked Sendable {
         case .error(let code, let message):
             payload = #"{"id":\#(id),"error":{"code":\#(code),"message":"\#(message)"}}"#
         }
+        let isHeld = lock.withLock { () -> Bool in
+            guard heldMethod == method else { return false }
+            heldPayloads.append(payload)
+            return true
+        }
+        guard !isHeld else { return }
         let seconds = Double(script.delay.components.seconds) + Double(script.delay.components.attoseconds) / 1e18
         DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in
             self?.onLine?(Data(payload.utf8))
