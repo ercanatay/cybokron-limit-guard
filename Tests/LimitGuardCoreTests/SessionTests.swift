@@ -114,6 +114,25 @@ struct SessionTests {
         }
     }
 
+    /// Only a turn that was seen to end has an outcome. `.none` without one is not "finished".
+    @Test func outcomeIsKnownOnceATurnWasSeenToEnd() {
+        let at = Date(timeIntervalSince1970: 100)
+        let meta = RolloutEvent.sessionMeta(id: "a", cwd: "/x", originator: nil, cliVersion: nil)
+        let start = RolloutEvent.taskStarted(turnId: "t", at: at)
+        func end(_ error: String?) -> RolloutEvent { .taskComplete(turnId: "t", at: at, errorInfo: error) }
+        let cases: [([RolloutEvent], Bool)] = [
+            ([], false), ([meta], false), ([meta, .other], false), ([meta, start, .other], false),
+            ([meta, .userMessage(text: "go", at: at, clientMessageId: nil)], false), ([meta, .turnAborted(at: at)], false),
+            ([meta, start, end(nil)], true), ([meta, end(nil), start, .other], true),
+            ([meta, end("usage_limit_exceeded")], true), ([meta, end("server_overloaded"), .turnAborted(at: at)], true),
+        ]
+        for (events, expected) in cases {
+            let digest = RolloutDigest(events: events)
+            #expect(digest.isOutcomeKnown == expected, "\(events)")
+            #expect(SessionState.build(thread: thread("rollout-finished.jsonl"), digest: digest).isOutcomeKnown == expected)
+        }
+    }
+
     @Test func errorShapesAreTolerated() throws {
         let dir = try TemporaryDirectory()
         defer { dir.remove() }
@@ -684,6 +703,66 @@ struct DesktopSessionTests {
         try FileManager.default.moveItem(atPath: changing, toPath: changing + ".zst")
         let after = try await scanner.scanAll(now: Self.now)
         #expect(after.sessions.first { $0.threadId == "changing" }?.rolloutStatus == .compressed)
+    }
+
+    /// A turn whose output is larger than the part that is read: its stop is at the end, so it is still found.
+    @Test(arguments: ["codex-tui", "codex_work_desktop"])
+    func longTurnWithHugeOutputStillFindsTheStop(originator: String) async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let path = try makeRollout(in: dir, "long.jsonl", originator: originator)
+        let scanner = SessionScanner(index: try makeIndex(in: dir, [Row(id: "long", path: path, originator: originator)]), reader: RolloutReader())
+        try append(path, #"{"timestamp":"2026-10-26T12:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}"#)
+        try appendOutput(path)
+        let running = try #require(try await scanner.scanAll(now: Self.now).sessions.first)
+        #expect(running.isTurnRunning && running.lastStop == .none && !running.isOutcomeKnown)
+
+        try append(path, #"{"timestamp":"2026-10-26T12:30:00.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t2","error":{"message":"m","codex_error_info":"usage_limit_exceeded"}}}"#)
+        let stopped = try #require(try await scanner.scanAll(now: Self.now).sessions.first)
+        guard case .usageLimit(_, turnId: "t2") = stopped.lastStop else {
+            Issue.record("unexpected \(stopped.lastStop)")
+            return
+        }
+        #expect(!stopped.isTurnRunning && !stopped.userActivityAfterStop && stopped.isOutcomeKnown)
+    }
+
+    @Test func unchangedLargeRolloutIsNotReadAgain() async throws {
+        let dir = try TemporaryDirectory()
+        defer { dir.remove() }
+        let path = try makeRollout(in: dir, "large.jsonl", originator: "codex-tui")
+        try append(path, #"{"timestamp":"2026-10-26T12:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}"#)
+        try appendOutput(path)
+        let reads = Counter()
+        let reader = RolloutReader()
+        let scanner = SessionScanner(
+            index: try makeIndex(in: dir, [Row(id: "large", path: path, originator: "codex-tui")]), reader: reader,
+            readTail: { url in
+                reads.add(url.lastPathComponent)
+                return try reader.tailEvents(of: url)
+            }, readUserMessages: { url in
+                reads.add("messages")
+                return try reader.recentUserMessages(of: url)
+            })
+        let first = try await scanner.scanAll(now: Self.now)
+        for _ in 0..<5 { #expect(try await scanner.scanAll(now: Self.now) == first) }
+        #expect(reads.values == ["large.jsonl"])
+        // Growing costs one read of the end each time; the rest of the file is never looked for.
+        try appendOutput(path)
+        _ = try await scanner.scanAll(now: Self.now)
+        #expect(reads.values == ["large.jsonl", "large.jsonl"])
+    }
+
+    private func append(_ path: String, _ line: String) throws {
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((line + "\n").utf8))
+    }
+
+    private func appendOutput(_ path: String) throws {
+        let line = #"{"timestamp":"2026-10-26T12:10:00.000Z","type":"response_item","payload":{"type":"function_call_output","output":""#
+            + String(repeating: "x", count: 2_000) + #""}}"#
+        try append(path, Array(repeating: line, count: 350).joined(separator: "\n"))
     }
 
     @Test func failedIndexReadIsNotAnEmptyScan() async throws {

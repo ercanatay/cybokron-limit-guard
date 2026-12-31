@@ -2,7 +2,7 @@ import Foundation
 
 /// How a thread's last turn ended.
 public enum StopKind: Equatable, Sendable {
-    /// Finished normally, or no turn has ended yet.
+    /// Finished normally, or no turn was seen to end (see `SessionState.hasFinished`).
     case none
     /// `codex_error_info == "usage_limit_exceeded"`: the only stop auto-continue acts on.
     case usageLimit(at: Date, turnId: String)
@@ -53,6 +53,9 @@ public struct SessionState: Equatable, Sendable {
     public var userActivityAfterStop: Bool
     /// The newest turn has started and not ended. Stays true when Codex was killed in the middle of one.
     public var isTurnRunning = false
+    /// The end of a turn was seen, so `lastStop` says how it ended. False while a turn has written more than
+    /// the part of the rollout that is read: `lastStop` is then `.none`, but nothing is known to have finished.
+    public var isOutcomeKnown = true
     public var lastActivityAt: Date
     /// Seconds from `task_started` to `task_complete` of the last turns, oldest first.
     public var lastTurnDurations: [TimeInterval]
@@ -68,6 +71,9 @@ public struct SessionState: Equatable, Sendable {
     public var createdAt: Date?
     /// Unless `.read`, `lastStop` and everything else from the rollout is unknown, not "finished".
     public var rolloutStatus = RolloutStatus.read
+
+    /// The last turn that ended did so without an error.
+    var hasFinished: Bool { isOutcomeKnown && lastStop == .none }
 
     /// Unknown originators count as Terminal, as before desktop threads existed; the scanner never yields them.
     public var host: SessionHost { SessionHost(originator: originator) ?? .terminal }
@@ -106,6 +112,7 @@ public struct SessionState: Equatable, Sendable {
             seenClientMessageIds: digest.clientMessageIds
         )
         state.isTurnRunning = digest.isTurnRunning
+        state.isOutcomeKnown = digest.isOutcomeKnown
         switch state.host {
         case .terminal: state.title = thread.title.isEmpty ? nil : thread.title
         case .desktop: state.name = SessionName.make(name: thread.name, cwd: state.cwd)
@@ -124,6 +131,7 @@ struct RolloutDigest: Equatable {
     var lastStop = StopKind.none
     var userActivityAfterStop = false
     var isTurnRunning = false
+    var isOutcomeKnown = false
     var lastEventAt: Date?
     var lastTurnDurations: [TimeInterval] = []
     var languageSample = ""
@@ -143,6 +151,8 @@ struct RolloutDigest: Equatable {
                 default: return false
                 }
             }
+        // It started after whatever ended before it.
+        userActivityAfterStop = isTurnRunning
 
         for event in events {
             if let date = event.date { lastEventAt = max(date, lastEventAt ?? date) }
@@ -165,6 +175,7 @@ struct RolloutDigest: Equatable {
                 }
                 userActivityAfterStop = false
                 isTurnRunning = false
+                isOutcomeKnown = true
             case let .userMessage(text, _, clientMessageId):
                 userTexts.append(text)
                 if let clientMessageId { clientMessageIds.insert(clientMessageId) }
