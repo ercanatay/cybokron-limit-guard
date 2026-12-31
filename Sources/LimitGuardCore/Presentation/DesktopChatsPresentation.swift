@@ -64,7 +64,7 @@ public enum DesktopChatsPresentation {
             let cwd = thread.cwd ?? ""
             return DesktopChatRow(
                 threadId: thread.threadId, name: SessionName.make(name: thread.name, cwd: cwd),
-                folder: cwd.isEmpty || cwd == "/" ? nil : (cwd as NSString).abbreviatingWithTildeInPath,
+                folder: TabMatcher.isProjectless(cwd) ? nil : (cwd as NSString).abbreviatingWithTildeInPath,
                 lastActivityAt: thread.lastActivityAt, isGuarded: thread.isGuarded, state: state)
         }
     }

@@ -3811,6 +3811,34 @@ struct EngineDesktopDeliveryTests {
         #expect(try cancels(h).count == (currentToo ? 1 : 0))
     }
 
+    /// The session hit the limit again during the countdown, and the new one starts in the same tick. Its
+    /// notification is on the screen before the tick is over; the first one's may still be pressed, too.
+    @Test(arguments: ["chat", "tui"], ["new", "old", "menu"])
+    func cancelAsTheNextCountdownStarts(id: String, pressed: String) async throws {
+        let (h, delivery) = try await manualHarness()
+        h.settings.value.countdownSeconds = 10
+        if id == "chat" { h.engine.setDesktopGuarded(id, true) } else { h.engine.setGuarded(ref(), true) }
+        await step(h, 10)
+        let old = try #require(countdownNotes(h).last)
+        h.clock.advance(by: 10)
+        try h.put(.init(
+            id: id, stoppedAt: h.clock.now, turn: "turn-2", cwd: id == "chat" ? "/q" : "/p",
+            originator: id == "chat" ? "codex_work_desktop" : "codex-tui"))
+        h.env.duringNotify.value = {
+            guard case .continueCountdown(id, "turn-2", _) = h.notes.last, let new = h.notes.last else { return }
+            if pressed == "menu" { h.engine.cancelNextAction() } else { try? press(pressed == "new" ? new : old, h) }
+        }
+        await h.engine.tick()
+        h.env.duringNotify.value = nil
+        #expect(countdownNotes(h).count == 2)
+        #expect(try cancels(h) == (pressed == "old" ? [] : [nil]))
+        #expect((h.engine.nextAction == nil) == (pressed != "old"))
+        if pressed != "old" { #expect(try h.state().settledStops == [id: "turn-2"]) }
+        await h.run(for: 60, step: 10)
+        #expect(h.writes.count + delivery.enqueueCalls.value == (pressed == "old" ? 1 : 0))
+        #expect(try cancels(h).count == (pressed == "old" ? 0 : 1))
+    }
+
     /// Neither "Continue now" for the later stop nor its wait for the folder.
     @Test(arguments: [true, false])
     func oldCancelLeavesALaterRequestAlone(waitsForFolder: Bool) async throws {
@@ -3906,6 +3934,51 @@ struct EngineDesktopDeliveryTests {
         #expect(delivery.enqueueCalls.value == 1)
     }
 
+    enum FailedAdd: String, CaseIterable {
+        case busy, unsupported, appNotFound, quitting
+
+        var error: Error {
+            switch self {
+            case .busy: return DesktopQueueError.busy(ownId: nil)
+            case .unsupported: return DesktopQueueError.unsupported
+            case .appNotFound: return DesktopQueueError.appNotFound
+            case .quitting: return CancellationError()
+            }
+        }
+    }
+
+    /// The Cancel comes while the message is being added, and then nothing was added. That it was cancelled is
+    /// all there is to say; without a Cancel the reason is told as ever.
+    @Test(arguments: FailedAdd.allCases, [(manual: false, cancelled: true), (true, true), (false, false), (true, false)])
+    func cancelDuringAFailedAddIsAnswered(add: FailedAdd, how: (manual: Bool, cancelled: Bool)) async throws {
+        let (h, delivery) = try await harness(limits: closed)
+        if how.manual { h.engine.setDesktopGuarded("chat", false) }
+        h.limits(open)
+        delivery.enqueueError.value = add.error
+        if how.cancelled {
+            delivery.duringEnqueue.value = { for _ in 0..<2 { h.engine.cancelContinue(threadId: "chat") } }
+        }
+        if how.manual { await h.engine.continueNow(threadId: "chat") } else { await step(h, 3600) }
+        #expect(delivery.enqueueCalls.value == 1)
+        let skipped = try h.activity().filter { $0.kind == .continueSkipped }.map(\.detail)
+        let isUnsupported = add == .unsupported || add == .appNotFound
+        #expect(h.engine.desktopQueueSupport == !isUnsupported)
+        if how.cancelled {
+            #expect(try cancels(h) == [nil])
+            #expect(skipped.isEmpty && h.skips().isEmpty)
+            #expect(h.desktop("chat")?.continueStatus == .settled)
+            delivery.duringEnqueue.value = nil
+            delivery.enqueueError.value = nil
+            await h.run(for: 7200)
+            #expect(delivery.enqueueCalls.value == 1)
+            #expect(try cancels(h) == [nil])
+        } else {
+            #expect(try cancels(h).isEmpty)
+            #expect(skipped == (add == .busy ? [Self.queueBusy] : isUnsupported ? [Self.unsupported] : []))
+            #expect(h.skips() == (add == .busy ? [Self.queueBusy] : isUnsupported && how.manual ? [Self.unsupported] : []))
+        }
+    }
+
     @Test func cancelOfASentTerminalContinueIsTooLate() async throws {
         let (h, _) = try await manualHarness()
         await h.engine.continueNow(threadId: "tui")
@@ -3918,7 +3991,7 @@ struct EngineDesktopDeliveryTests {
     // MARK: Nested project folders
 
     /// Two sessions in a folder and one inside it change the same files. A name that only starts alike is another folder.
-    @Test(arguments: [("/p", "/p/sub", true), ("/p/sub/deep", "/p", true), ("/p/", "/p/sub/", true), ("/", "/p", true),
+    @Test(arguments: [("/p", "/p/sub", true), ("/p/sub/deep", "/p", true), ("/p/", "/p/sub/", true), ("/Users/x", "/Users/x/a", true),
                       ("/p", "/p2", false), ("/p2", "/p", false), ("/p/a", "/p/b", false), ("/p/sub", "/p/sub2", false)])
     func nestedFoldersAreShared(busy: String, chat: String, isShared: Bool) async throws {
         let (h, _) = try await harness([.init(id: "chat", cwd: chat)], limits: closed)
@@ -3935,6 +4008,25 @@ struct EngineDesktopDeliveryTests {
             await h.run(for: 60)
             #expect(h.sent == ["chat"])
         }
+    }
+
+    /// ChatGPT's chats without a project are in `/`. That is no folder they share with anyone, or with each other.
+    @Test(arguments: [("/", "/p"), ("/p", "/"), ("//", "/p"), ("/p", "//"), ("/", "/"), ("", "/p"), ("/p", "")], ["codex-tui", "codex_work_desktop"])
+    func chatWithoutAProjectSharesNothing(folders: (busy: String, chat: String), originator: String) async throws {
+        let (h, _) = try await harness([.init(id: "chat", cwd: folders.chat)], limits: closed)
+        try h.put(.init(id: "busy", stoppedAt: nil, cwd: folders.busy, originator: originator))
+        try h.startTurn("busy")
+        h.limits(open)
+        await h.run(for: 60)
+        #expect(h.sent == ["chat"])
+        try h.pickUp("chat")
+        await step(h, 10)
+        try h.endTurn("chat", limit: true)
+        // By hand neither.
+        await step(h, 10)
+        h.engine.setDesktopGuarded("chat", false)
+        await h.engine.continueNow(threadId: "chat")
+        #expect(h.sent == ["chat", "chat"])
     }
 
     /// The chat inside the Terminal session's folder gives way, and the Terminal session never waits for it.

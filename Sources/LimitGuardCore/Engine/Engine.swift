@@ -349,8 +349,8 @@ public final class Engine: ObservableObject {
         // One entry in the activity log, whatever else it ends.
         let isLogged = endFolderWait(threadId)
         let pending = state.pendingDeliveries.first { $0.threadId == threadId }
-        if let target = nextContinue, target.threadId == threadId {
-            endStop(target)
+        if let target = scheduledTarget(of: threadId) {
+            endStop(target, isLogged: isLogged)
         } else if let pending, pending.canBeCancelled {
             requestWithdrawal(pending.clientMessageId, .cancelled)
         } else if let pending, sendingThread == threadId || (requests.isEmpty && !isLogged) {
@@ -369,10 +369,19 @@ public final class Engine: ObservableObject {
 
     /// The stop that a cancel for the session would be about now.
     private func continuedTurn(of threadId: String) -> String? {
-        if let target = nextContinue, target.threadId == threadId { return target.turnId }
+        if let target = scheduledTarget(of: threadId) { return target.turnId }
         // A message keeps the stop it was sent for settled.
         if state.pendingDeliveries.contains(where: { $0.threadId == threadId }), let turn = state.settledStops[threadId] { return turn }
         return knownStop(of: threadId)?.turnId
+    }
+
+    /// The session's countdown or scheduled continue. A countdown that has just started is told before
+    /// `nextContinue` knows about it, which may still name the stop before.
+    private func scheduledTarget(of threadId: String) -> ContinueTarget? {
+        if let countdown, countdown.threadId == threadId {
+            return ContinueTarget(threadId: threadId, turnId: countdown.turnId, text: countdown.text)
+        }
+        return nextContinue?.threadId == threadId ? nextContinue : nil
     }
 
     /// The stop the session rests on. When the last scan failed, the one known before counts.
@@ -418,7 +427,7 @@ public final class Engine: ObservableObject {
         state.settledStops[threadId] = turn
         saveState()
         // Otherwise the cancel of what else is under way for the stop gets logged.
-        let isLogged = nextContinue?.threadId != threadId
+        let isLogged = scheduledTarget(of: threadId) == nil
             && !state.pendingDeliveries.contains { $0.threadId == threadId && $0.canBeCancelled }
         if isLogged { logDesktop(.continueCancelled, threadId) }
         publishDesktopThreads()
@@ -1209,11 +1218,10 @@ public final class Engine: ObservableObject {
     /// desktop chats wait; a Terminal session that is about to be continued there goes first, as it wouldn't
     /// wait itself.
     private func folderUse(besides session: SessionState) -> FolderUse {
-        guard !session.cwd.isEmpty else { return .free }
         var result = FolderUse.free
-        for other in sessions where other.threadId != session.threadId && !other.cwd.isEmpty {
+        for other in sessions where other.threadId != session.threadId && TabMatcher.isNested(other.cwd, session.cwd) {
             let use = folderUse(of: other)
-            if use != .free, TabMatcher.isNested(other.cwd, session.cwd) {
+            if use != .free {
                 if use == .busy { return .busy }
                 result = use
             }
@@ -1332,6 +1340,8 @@ public final class Engine: ObservableObject {
             result = .failure(error)
         }
         sendingThread = nil
+        // When nothing was added, `dropUnsent` says so and the reason doesn't matter to the owner any more.
+        let isCancelled = pendingDelivery(messageId)?.withdrawal == .cancelled
         switch result {
         case let .success(itemId):
             desktopQueueSupport = true
@@ -1350,17 +1360,17 @@ public final class Engine: ObservableObject {
             await withdrawIfRequested(messageId)
         case .failure(DesktopQueueError.busy(nil)):
             dropUnsent(pending, restoring: reuse)
-            await skip(id, Self.desktopQueueBusyReason, target: target)
+            if !isCancelled { await skip(id, Self.desktopQueueBusyReason, target: target) }
         case .failure(DesktopQueueError.unsupported), .failure(DesktopQueueError.appNotFound):
             desktopQueueSupport = false
             lastQueueProbeAt = now
             // The stop is open again: the owner is told that it waits, as in "notify only" (D42).
             dropUnsent(pending, restoring: reuse, reopening: true)
+            if isCancelled { break }
             if isManual { await skip(id, Self.desktopUnsupportedReason, target: target) } else { logDesktopUnsupported(id, turn: turn) }
         case let .failure(DesktopQueueError.failed(reason)):
-            if pendingDelivery(messageId)?.withdrawal == .cancelled {
+            if isCancelled {
                 dropUnsent(pending, restoring: reuse)
-                answerCancel(of: pending, text: pending.text)
             } else if !isManual, let retryAt = nextTry(id, turn: turn) {
                 // Often only a slow or restarting server. The gate and everything else are looked at again.
                 dropUnsent(pending, restoring: reuse, reopening: true)
@@ -1397,17 +1407,18 @@ public final class Engine: ObservableObject {
     }
 
     /// Nothing was added to the queue. What was known about an earlier attempt with the same id is kept.
-    /// `reopening` doesn't apply once the owner has cancelled it.
+    /// Once the owner has cancelled it, that is logged and `reopening` doesn't apply.
     private func dropUnsent(_ pending: PendingDelivery, restoring earlier: PendingDelivery?, reopening: Bool = false) {
-        let reopening = reopening && pendingDelivery(pending.clientMessageId)?.withdrawal != .cancelled
+        let isCancelled = pendingDelivery(pending.clientMessageId)?.withdrawal == .cancelled
         state.pendingDeliveries.removeAll { $0.clientMessageId == pending.clientMessageId }
         if let earlier {
             state.pendingDeliveries.append(earlier)
             unconfirmedNoted.insert(earlier.clientMessageId)
-        } else if reopening {
+        } else if reopening, !isCancelled {
             state.settledStops[pending.threadId] = nil
         }
         saveState()
+        if isCancelled { answerCancel(of: pending, text: pending.text) }
     }
 
     // MARK: - The desktop chats' queue
