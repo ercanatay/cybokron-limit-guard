@@ -1204,16 +1204,16 @@ public final class Engine: ObservableObject {
         return true
     }
 
-    /// Whether another session uses the chat's folder: any Terminal session or desktop chat, guarded or not,
-    /// so that two agents never change the same files at once (D43). Only desktop chats wait; a Terminal
-    /// session that is about to be continued in the folder goes first, as it wouldn't wait itself.
+    /// Whether another session uses the chat's folder, one inside it or one around it: any Terminal session or
+    /// desktop chat, guarded or not, so that two agents never change the same files at once (D43). Only
+    /// desktop chats wait; a Terminal session that is about to be continued there goes first, as it wouldn't
+    /// wait itself.
     private func folderUse(besides session: SessionState) -> FolderUse {
         guard !session.cwd.isEmpty else { return .free }
-        let folder = TabMatcher.normalize(session.cwd)
         var result = FolderUse.free
         for other in sessions where other.threadId != session.threadId && !other.cwd.isEmpty {
             let use = folderUse(of: other)
-            if use != .free, TabMatcher.normalize(other.cwd) == folder {
+            if use != .free, TabMatcher.isNested(other.cwd, session.cwd) {
                 if use == .busy { return .busy }
                 result = use
             }

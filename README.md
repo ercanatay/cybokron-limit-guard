@@ -58,7 +58,8 @@ The data in the screenshots is made up. All screenshots, in light and dark mode,
     If this ChatGPT version doesn't support it, Limit Guard only notifies you.
   - A message not picked up within 20 seconds gets a background wake link for that chat; after 120
     seconds it is withdrawn.
-  - Guarded chats that share a project folder with another busy session wait their turn.
+  - Guarded chats that share a project folder (including nested folders) with another busy session
+    wait their turn.
   - If ChatGPT is closed, Limit Guard does not open it; it tells you and waits.
   - **Settings → Continue → ChatGPT Desktop → Codex tab chats → Continue mode**:
     `Continue automatically` (default), `Only notify me` or `Off`. A chat's menu has **Open chat**.

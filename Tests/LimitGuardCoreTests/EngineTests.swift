@@ -3915,6 +3915,64 @@ struct EngineDesktopDeliveryTests {
         #expect(try cancels(h) == [Self.tooLate])
     }
 
+    // MARK: Nested project folders
+
+    /// Two sessions in a folder and one inside it change the same files. A name that only starts alike is another folder.
+    @Test(arguments: [("/p", "/p/sub", true), ("/p/sub/deep", "/p", true), ("/p/", "/p/sub/", true), ("/", "/p", true),
+                      ("/p", "/p2", false), ("/p2", "/p", false), ("/p/a", "/p/b", false), ("/p/sub", "/p/sub2", false)])
+    func nestedFoldersAreShared(busy: String, chat: String, isShared: Bool) async throws {
+        let (h, _) = try await harness([.init(id: "chat", cwd: chat)], limits: closed)
+        try h.put(.init(id: "busy", stoppedAt: nil, cwd: busy, originator: "codex-tui"))
+        try h.startTurn("busy")
+        h.limits(open)
+        await h.run(for: 60)
+        #expect(h.sent == (isShared ? [] : ["chat"]))
+        if isShared {
+            await h.engine.continueNow(threadId: "chat")
+            #expect(h.sent.isEmpty)
+            #expect(h.desktop("chat")?.continueStatus == .waitingForFolder)
+            try h.endTurn("busy", limit: false)
+            await h.run(for: 60)
+            #expect(h.sent == ["chat"])
+        }
+    }
+
+    /// The chat inside the Terminal session's folder gives way, and the Terminal session never waits for it.
+    @Test func terminalInTheParentFolderGoesFirst() async throws {
+        let delivery = FakeDesktopDelivery()
+        let h = try DesktopHarness(settings: acceptedSettings { $0.countdownSeconds = 0 }, desktop: delivery)
+        try h.put(.init(id: "tui", originator: "codex-tui"))
+        // The later stop comes first, unless it has to give way.
+        try h.put(.init(id: "chat", stoppedAt: t0.addingTimeInterval(5), cwd: "/p/sub", updatedAt: t0.addingTimeInterval(5)))
+        h.env.tabs.value = [tab()]
+        h.loaded(["tui"])
+        h.engine.setGuarded(ref(), true)
+        h.engine.setDesktopGuarded("chat", true)
+        h.limits(open)
+        await h.engine.tick()
+        #expect(h.writes == ["turn/start"] && h.sent.isEmpty)
+        try h.startTurn("tui", clientId: try pending(h).clientMessageId)
+        await h.run(for: 60)
+        #expect(h.sent.isEmpty)
+        try h.endTurn("tui", limit: false)
+        await h.run(for: 60)
+        #expect(h.sent == ["chat"])
+    }
+
+    /// A message that can't be taken back could still start: its folder and what is inside stay reserved.
+    @Test func stuckMessageHoldsNestedFolders() async throws {
+        let (h, delivery) = try await harness([
+            .init(id: "first"),
+            .init(id: "inside", stoppedAt: t0.addingTimeInterval(-60), cwd: "/p/sub", updatedAt: t0.addingTimeInterval(-60)),
+        ])
+        delivery.withdrawError.value = DesktopQueueError.outcomeUnknown("lost")
+        await h.run(for: 900)
+        #expect(h.sent == ["first"])
+        delivery.withdrawError.value = nil
+        await h.run(for: 600)
+        #expect(h.sent == ["first", "inside"])
+    }
+
     // MARK: Several chats
 
     @Test func sameFolderChatsContinueOneAtATime() async throws {

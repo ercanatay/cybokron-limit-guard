@@ -77,6 +77,12 @@ public enum TabMatcher {
         match(tabs: [tab], threads: threads, loadedThreadCwds: loadedThreadCwds, knownThreadIds: knownThreadIds)[tab.ref]
     }
 
+    /// Whether one folder is the other or lies anywhere inside it: `/p` and `/p/sub`, not `/p` and `/p2`.
+    static func isNested(_ a: String, _ b: String) -> Bool {
+        let a = (normalize(a) as NSString).pathComponents, b = (normalize(b) as NSString).pathComponents
+        return a.starts(with: b) || b.starts(with: a)
+    }
+
     static func normalize(_ path: String) -> String {
         let standard = (path as NSString).standardizingPath
         return standard.count > 1 && standard.hasSuffix("/") ? String(standard.dropLast()) : standard

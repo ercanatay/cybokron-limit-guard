@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- ChatGPT desktop chats that share a project folder (including nested folders) with another busy session
+  wait for it. Until now only the very same folder counted.
+
 ### Fixed
 
 - **Cancel** while **Continue now** is still reading the limits now really stops it, in Terminal and in

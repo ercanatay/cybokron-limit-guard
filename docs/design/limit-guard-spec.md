@@ -438,10 +438,10 @@ failed limits read counts as a closed gate. The pending delivery is saved, then 
   other reason the stop is settled. Every attempt counts for the loop guard.
 - At launch, leftovers older than 120 s are withdrawn before anything else is sent. One that can't be
   withdrawn is kept and asked about hourly.
-- One message is queued at a time. A chat waits while any other session uses its folder, "Continue now"
-  included: a Terminal session or chat, guarded or not, that works there (silent for less than 30 minutes),
-  a guarded Terminal session that is about to be continued there, or a message that may still be in a
-  queue. Terminal sessions never wait for a chat.
+- One message is queued at a time. A chat waits while any other session uses its folder, a folder inside it or
+  one around it (`/p` and `/p/sub`, not `/p` and `/p2`), "Continue now" included: a Terminal
+  session or chat, guarded or not, that works there (silent for less than 30 minutes), a guarded Terminal
+  session that is about to be continued there, or a message that may still be in a queue. Terminal sessions never wait for a chat.
 - Turning auto-continue off takes back what was sent automatically, not what "Continue now" sent. Read-only
   mode takes back both. A cancel or an untick is final, also during a withdrawal that would resume. A
   cancelled "Continue now" that waits for its folder settles the stop, so nothing continues it on its own;
@@ -619,4 +619,4 @@ Our differentiators: auto-continue + credit management + loop guards in one nati
 | D40 | Automatic reset spending ignores desktop activity | owner |
 | D41 | A desktop chat is shown by `threads.name`, else its folder; the first message is never shown | owner |
 | D42 | Without queue support the app falls back to notify only | owner |
-| D43 | Guarded chats in the same folder continue one at a time | owner |
+| D43 | Guarded chats in the same folder, nested folders included, continue one at a time | owner |
