@@ -284,12 +284,13 @@ Mapping a guarded tab to its thread:
 
 ### 7.4 Loop guard (settings)
 - Max **3** continues per thread in a row (1–10). Counter resets when a turn in that thread ends
-  with `error == null`, or when the owner types in it.
+  with `error == null`, or when the owner types in it. Only the last 512 KB of a rollout are read; when a
+  turn has written more, its missing start and end say nothing, so the counters stay as they are.
 - At least **2 min** between continues to the same thread.
 - A continue followed by another `usage_limit_exceeded` within 10 min counts against the limit.
 - Limit reached → stop for that thread, notify "Stopped after 3 tries", log it.
 - **Runaway brake (D25):** 3 auto-continued turns in a row that each finish in < 60 s also stop
-  the thread (likely a no-progress loop).
+  the thread (likely a no-progress loop). A turn whose start is outside the 512 KB counts from the continue.
 
 ### 7.5 Continue text & language
 - Language sample: the last 3 real user messages in the thread, ignoring injected blocks

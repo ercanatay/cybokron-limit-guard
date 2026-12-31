@@ -1361,6 +1361,12 @@ private final class DesktopHarness {
         ], to: id)
     }
 
+    /// Output of the running turn, by default more than the part of a rollout that is read.
+    func writeOutput(_ id: String, bytes: Int = 700_000) throws {
+        let line = #"{"timestamp":"\#(clock.now.ISO8601Format())","type":"response_item","payload":{"type":"function_call_output","output":"\#(String(repeating: "x", count: 2_000))"}}"#
+        try write(Array(repeating: line, count: bytes / line.utf8.count + 1), to: id)
+    }
+
     private func write(_ lines: [String], to id: String) throws {
         let handle = try FileHandle(forWritingTo: dir.url.appending(path: "\(id).jsonl"))
         defer { try? handle.close() }
@@ -4181,6 +4187,134 @@ struct EngineDesktopDeliveryTests {
         try h.endTurn("chat", turn: "owner", limit: true)
         await h.run(for: 60)
         #expect(h.sent.count == 4)
+    }
+
+    /// One guarded session on a stop, in a Terminal tab or in ChatGPT, continued at once.
+    private func loopHarness(_ id: String) async throws -> DesktopHarness {
+        let h = try DesktopHarness(
+            settings: acceptedSettings { $0.countdownSeconds = 0; $0.maxContinues = 10 }, desktop: FakeDesktopDelivery())
+        try h.put(.init(id: id, originator: id == "tui" ? "codex-tui" : "codex_work_desktop"))
+        if id == "tui" {
+            h.env.tabs.value = [tab()]
+            h.loaded(["tui"])
+            h.engine.setGuarded(ref(), true)
+        } else {
+            h.engine.setDesktopGuarded(id, true)
+        }
+        h.limits(open)
+        await h.engine.tick()
+        return h
+    }
+
+    private func sends(_ h: DesktopHarness) -> Int { h.sent.count + h.writes.count }
+
+    /// Codex starts the turn of the continue that was just sent.
+    private func startContinue(_ id: String, turn: String, in h: DesktopHarness) throws {
+        if id == "tui" { try h.startTurn(id, turn: turn, clientId: try pending(h).clientMessageId) } else { try h.pickUp(id, turn: turn) }
+    }
+
+    /// The turn writes more than the part of its rollout that is read, so neither its start nor the stop before
+    /// it is seen any more. That is not a turn that finished.
+    @Test(arguments: ["tui", "chat"])
+    func longTurnDoesNotResetTheRunawayCounter(id: String) async throws {
+        let h = try await loopHarness(id)
+        try startContinue(id, turn: "turn-2", in: h)
+        h.clock.advance(by: 5)
+        try h.endTurn(id, turn: "turn-2", limit: true)
+        await h.engine.tick()
+        #expect(try h.state().loop[id]?.shortTurnsInARow == 1)
+        await step(h, 125)
+        #expect(sends(h) == 2)
+        try startContinue(id, turn: "turn-3", in: h)
+        await step(h, 10)
+        for _ in 0..<3 {
+            try h.writeOutput(id)
+            await step(h, 30)
+            #expect(try h.state().loop[id]?.consecutive == 2)
+            #expect(try h.state().loop[id]?.shortTurnsInARow == 1)
+        }
+        // Nor does a relaunch, which knows only what is saved.
+        h.relaunch()
+        await h.engine.tick()
+        #expect(try h.state().loop[id]?.consecutive == 2)
+
+        try h.endTurn(id, turn: "turn-3", limit: false)
+        await step(h, 30)
+        #expect(try h.state().loop[id]?.consecutive == 0)
+        #expect(try h.state().loop[id]?.shortTurnsInARow == 0)
+        #expect(sends(h) == 2)
+    }
+
+    /// Turns that write a lot and still end within a minute are a loop as well.
+    @Test(arguments: ["tui", "chat"], [0, 700_000])
+    func runawayBrakeHoldsWithHugeOutput(id: String, output: Int) async throws {
+        let h = try await loopHarness(id)
+        for round in 1...3 {
+            #expect(sends(h) == round)
+            try startContinue(id, turn: "turn-\(round + 1)", in: h)
+            await step(h, 5)
+            if output > 0 { try h.writeOutput(id, bytes: output) }
+            await step(h, 5)
+            try h.endTurn(id, turn: "turn-\(round + 1)", limit: true)
+            await h.engine.tick()
+            #expect(try h.state().loop[id] == LoopRecord(
+                consecutive: round, lastSentAt: h.clock.now.addingTimeInterval(-10), shortTurnsInARow: round))
+            await step(h, 125)
+        }
+        await h.run(for: 900)
+        #expect(sends(h) == 3)
+        #expect(h.notes.filter { $0 == .runawayStopped(threadId: id) }.count == 1)
+    }
+
+    /// A long turn that ends on the limit is continued, and isn't a short one.
+    @Test(arguments: ["tui", "chat"])
+    func longTurnThatHitsTheLimitIsContinued(id: String) async throws {
+        let h = try await loopHarness(id)
+        try startContinue(id, turn: "turn-2", in: h)
+        await step(h, 10)
+        for _ in 0..<4 {
+            try h.writeOutput(id)
+            await step(h, 30)
+        }
+        try h.endTurn(id, turn: "turn-2", limit: true)
+        await step(h, 30)
+        #expect(sends(h) == 2)
+        #expect(try h.state().loop[id]?.consecutive == 2)
+        #expect(try h.state().loop[id]?.shortTurnsInARow == 0)
+    }
+
+    /// So much output before the first look that our message isn't seen either. The turn may still be ours, so it
+    /// is not taken for the owner's, however long it stays unconfirmed.
+    @Test(arguments: ["tui", "chat"])
+    func unconfirmedLongTurnKeepsTheCount(id: String) async throws {
+        let h = try await loopHarness(id)
+        try startContinue(id, turn: "turn-2", in: h)
+        for _ in 0..<20 {
+            try h.writeOutput(id)
+            await step(h, 30)
+            #expect(try h.state().loop[id]?.consecutive == 1)
+        }
+        try h.endTurn(id, turn: "turn-2", limit: true)
+        await h.run(for: 300)
+        #expect(sends(h) == 2)
+        #expect(try h.state().loop[id]?.consecutive == 2)
+    }
+
+    /// The owner goes on after a stop, and by the next look the turn has written so much that only its output
+    /// is seen. Nothing of ours is on its way, so it is the owner's.
+    @Test(arguments: ["tui", "chat"])
+    func ownersLongTurnStartsTheCountOver(id: String) async throws {
+        let h = try await loopHarness(id)
+        try startContinue(id, turn: "turn-2", in: h)
+        h.clock.advance(by: 5)
+        try h.endTurn(id, turn: "turn-2", limit: true)
+        await h.engine.tick()
+        #expect(try h.state().loop[id]?.consecutive == 1)
+        try h.startTurn(id, turn: "owner")
+        try h.writeOutput(id)
+        await step(h, 30)
+        #expect(try h.state().loop[id]?.consecutive == 0)
+        #expect(sends(h) == 1)
     }
 
     @Test func runawayBrakeAppliesToDesktop() async throws {

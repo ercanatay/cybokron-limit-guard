@@ -792,7 +792,8 @@ public final class Engine: ObservableObject {
                 // Classified once, from a fresh full read only, and kept while the stop is current.
                 if state.stops[id]?.turnId != turn, let read = fresh {
                     if var loop = state.loop[id], loop.consecutive > 0, let sent = loop.lastSentAt, stopAt > sent {
-                        let duration = session.lastTurnDurations.last ?? .infinity
+                        // Without its start, as after a lot of output, it took no longer than since the continue.
+                        let duration = session.lastTurnDurations.last ?? stopAt.timeIntervalSince(sent)
                         loop.shortTurnsInARow = duration < Self.shortTurn ? loop.shortTurnsInARow + 1 : 0
                         state.loop[id] = loop
                     }
@@ -810,10 +811,10 @@ public final class Engine: ObservableObject {
                 // ours, so a Codex that never writes our client id cannot reset the loop guard.
                 let ours = state.pendingDeliveries.contains { $0.threadId == id }
                 state.stops[id] = nil
-                if session.lastStop == .none || (session.userActivityAfterStop && !ours) { resetLoop(id) }
+                if session.hasFinished || (session.userActivityAfterStop && !ours) { resetLoop(id) }
                 changed = true
             }
-            if session.lastStop == .none, let loop = state.loop[id], loop.consecutive != 0 || loop.shortTurnsInARow != 0 {
+            if session.hasFinished, let loop = state.loop[id], loop.consecutive != 0 || loop.shortTurnsInARow != 0 {
                 resetLoop(id)
                 changed = true
             }

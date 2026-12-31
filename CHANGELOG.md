@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The loop guard and the runaway brake no longer start over while a continued turn is still running, or
+  because it wrote more than 512 KB of output. This affected Terminal sessions and ChatGPT desktop chats.
+
 ## [0.2.1] - 2026-12-31
 
 ### Changed
